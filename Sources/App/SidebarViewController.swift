@@ -8,10 +8,10 @@ final class SidebarViewController: NSViewController {
     private let tabs = NSSegmentedControl(labels: ["Dictionary", "Words", "Lines"],
                                           trackingMode: .selectOne, target: nil, action: nil)
 
-    init() {
+    init(queue: SubtitleQueue) {
         let service = DictionaryService()
         dictionary = DictionaryViewController(service: service)
-        subtitleWords = SubtitleWordsViewController(service: service)
+        subtitleWords = SubtitleWordsViewController(service: service, queue: queue)
         lines = LinesViewController(store: CardStore(service: service))
         super.init(nibName: nil, bundle: nil)
     }

@@ -10,8 +10,7 @@ class SubtitleJob {
 
     typealias Report = (_ stage: String, _ fraction: Double?) -> Void
 
-    static let supportFolder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("MandarinPlayer")
+    static let supportFolder = SubtitleFiles.supportFolder
 
     private let lock = NSLock()
     private var isCancelled = false
@@ -57,14 +56,13 @@ class SubtitleJob {
     /// Writes `<video name>.<tag>.srt` next to the video without replacing any file;
     /// falls back to Application Support.
     func save(_ text: String, for video: URL, tag: String) throws -> URL {
-        let stem = video.deletingPathExtension().lastPathComponent
-        let fallback = Self.supportFolder.appendingPathComponent("subtitles")
-        try FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)
         var lastError: Error?
-        for folder in [video.deletingLastPathComponent(), fallback] {
+        for place in SubtitleFiles.places(for: video) {
+            // The fallback folder may not exist yet.
+            try? FileManager.default.createDirectory(at: place.folder, withIntermediateDirectories: true)
             for n in 1...99 {
                 let suffix = n == 1 ? "" : " \(n)"
-                let url = folder.appendingPathComponent("\(stem).\(tag)\(suffix).srt")
+                let url = place.folder.appendingPathComponent("\(place.stem).\(tag)\(suffix).srt")
                 if FileManager.default.fileExists(atPath: url.path) { continue }
                 do {
                     try Data(text.utf8).write(to: url, options: .withoutOverwriting)

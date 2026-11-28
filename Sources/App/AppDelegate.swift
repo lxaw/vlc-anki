@@ -3,7 +3,9 @@ import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     let playerController = PlayerViewController()
-    let sidebar = SidebarViewController()
+    let subtitleQueue = SubtitleQueue()
+    lazy var sidebar = SidebarViewController(queue: subtitleQueue)
+    private(set) lazy var batch = BatchWindowController(queue: subtitleQueue)
     private(set) var window: NSWindow!
     private var sidebarItem: NSSplitViewItem!
     private var filesToOpen: [URL] = []
@@ -32,8 +34,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let unfinished = subtitleQueue.active.filter { $0.origin == .batch }.count
+        guard unfinished > 0 else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Quit while subtitles are being made?"
+        alert.informativeText = "\(unfinished) video\(unfinished == 1 ? " is" : "s are") not finished. "
+            + "Finished subtitle files are kept."
+        alert.addButton(withTitle: "Keep Working")
+        alert.addButton(withTitle: "Quit")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        sidebar.subtitleWords.cancelGeneration()
+        subtitleQueue.cancelAll()
     }
 
     // MARK: - Window
@@ -82,6 +96,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             NSDocumentController.shared.noteNewRecentDocumentURL(url)
             words.videoOpened(url)
         }
+        playerController.onSeveralVideos = { [weak self] in self?.showBatch(adding: $0) }
+        batch.onOpenVideo = { [weak self] video in
+            guard let self = self else { return }
+            // Its saved subtitles load from disk, ready for cards.
+            self.window.makeKeyAndOrderFront(nil)
+            self.playerController.open([video])
+            self.sidebarItem.isCollapsed = false
+            self.sidebar.showLines()
+        }
+        batch.onSetBox = { [weak self] video in self?.drawBatchBox(on: video) }
+        batch.playingVideo = { [weak self] in self?.playerController.player?.currentURL }
         playerController.onTick = { [weak self] time in
             lines.playbackMoved(to: time)
             self?.playerController.caption = words.liveCaption(at: time)
@@ -131,6 +156,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             guard let self = self else { return }
             self.window.makeFirstResponder(self.playerController.overlay)
         }
+    }
+
+    // MARK: - Batch
+
+    private func showBatch(adding videos: [URL] = []) {
+        batch.add(videos)
+        batch.showWindow(nil)
+        batch.window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func showBatchWindow() { showBatch() }
+
+    /// Opens a video, paused, for drawing the box that the whole batch will use.
+    private func drawBatchBox(on video: URL) {
+        window.makeKeyAndOrderFront(nil)
+        if playerController.player?.currentURL != video { playerController.open([video]) }
+        func whenPictureAppears(_ attempts: Int) {
+            guard let player = playerController.player, player.currentURL == video else { return }
+            guard player.videoSize != nil else {
+                if attempts > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { whenPictureAppears(attempts - 1) }
+                }
+                return
+            }
+            player.pause()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.playerController.selectSubtitleArea(button: "Use This Box") { _ in
+                    self?.batch.refresh()
+                    self?.batch.window?.makeKeyAndOrderFront(nil)
+                }
+            }
+        }
+        whenPictureAppears(25)
     }
 
     // MARK: - Keyboard
@@ -347,6 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         ]))
         add(menu("File", [
             item("Open…", #selector(openFile), "o"),
+            item("Batch Subtitles…", #selector(showBatchWindow), "b"),
             standard("Close", #selector(NSWindow.performClose(_:)), "w"),
         ]))
         add(menu("Edit", [

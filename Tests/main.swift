@@ -190,6 +190,30 @@ for (character, reading) in ["那": "na4", "没": "mei2", "南": "nan2", "吗": 
     check(first == reading, "usual reading of \(character): \(first ?? "none")")
 }
 
+// Finding saved subtitles again.
+check(SubtitleFiles.name("ep1.zh.ocr", belongsTo: "ep1") && SubtitleFiles.name("ep1", belongsTo: "ep1")
+      && SubtitleFiles.name("ep1中文", belongsTo: "ep1") && !SubtitleFiles.name("ep10.zh.ocr", belongsTo: "ep1")
+      && !SubtitleFiles.name("232.zh.ocr", belongsTo: "23"), "ep1 does not claim ep10's subtitles")
+let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("mp-test-\(UUID().uuidString)")
+let shows = scratch.appendingPathComponent("shows"), spare = scratch.appendingPathComponent("spare")
+for folder in [shows, spare] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+func touch(_ folder: URL, _ name: String) { FileManager.default.createFile(atPath: folder.appendingPathComponent(name).path, contents: Data()) }
+for name in ["ep10.mkv", "ep2.mp4", "ep1.mkv", "notes.txt", "ep1.zh.generated.srt", "ep1.zh.ocr.srt", "ep1.en.srt",
+             "ep10.zh.ocr.srt", "ep1.chs.srt"] { touch(shows, name) }
+let first = shows.appendingPathComponent("ep1.mkv")
+let spot = SubtitleFiles.places(for: first, fallback: spare)
+touch(spare, spot[1].stem + ".zh.ocr 2.srt")
+let elsewhere = SubtitleFiles.places(for: scratch.appendingPathComponent("other/ep1.mkv"), fallback: spare)
+touch(spare, elsewhere[1].stem + ".zh.ocr.srt")
+let listed = SubtitleFiles.find(for: first, in: spot).map { $0.lastPathComponent }
+check(listed.first == "ep1.chs.srt" && listed.last == "ep1.en.srt" && listed[3] == "ep1.zh.generated.srt",
+      "own files, then picture, then audio, then others: \(listed)")
+check(listed.contains(spot[1].stem + ".zh.ocr 2.srt") && !listed.contains(elsewhere[1].stem + ".zh.ocr.srt")
+      && !listed.contains("ep10.zh.ocr.srt") && listed.count == 5, "fallback folder, without other videos' files")
+check(SubtitleFiles.videos(in: [shows]).map { $0.lastPathComponent } == ["ep1.mkv", "ep2.mp4", "ep10.mkv"], "folder videos in order")
+check(SubtitleFiles.videos(in: [first, first, shows.appendingPathComponent("notes.txt")]).count == 1, "no repeats or other files")
+try? FileManager.default.removeItem(at: scratch)
+
 print(String(format: "Slowest search: %.0f ms", slowest * 1000))
 print(failures == 0 ? "All dictionary tests passed." : "\(failures) test(s) failed.")
 exit(failures == 0 ? 0 : 1)

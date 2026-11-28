@@ -47,21 +47,26 @@ enum MediaTools {
         return Double(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
     }
 
-    /// Subtitle files next to a video whose names begin with the video's name. Chinese ones come first.
-    static func sidecarSubtitles(for video: URL) -> [URL] {
-        let folder = video.deletingLastPathComponent()
-        let stem = video.deletingPathExtension().lastPathComponent.lowercased()
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        func looksChinese(_ url: URL) -> Bool {
-            let rest = url.deletingPathExtension().lastPathComponent.lowercased().dropFirst(stem.count)
-            return ["zh", "chs", "cht", "chi", "中"].contains { rest.contains($0) }
+    /// The audio track to transcribe, counted among the audio tracks: one labelled Mandarin, else
+    /// one tagged as Chinese, else the first.
+    static func mandarinAudioTrack(in video: URL) -> Int {
+        struct Probe: Decodable {
+            struct Stream: Decodable { let tags: [String: String]? }
+            let streams: [Stream]
         }
-        return files.filter {
-            SubtitleFile.extensions.contains($0.pathExtension.lowercased())
-                && $0.deletingPathExtension().lastPathComponent.lowercased().hasPrefix(stem)
-        }.sorted {
-            looksChinese($0) != looksChinese($1) ? looksChinese($0) : $0.lastPathComponent < $1.lastPathComponent
-        }
+        guard let ffprobe = find("ffprobe"),
+              let data = output(ffprobe, ["-v", "error", "-select_streams", "a", "-show_entries",
+                                          "stream_tags=language,title", "-of", "json", video.path]),
+              let probe = try? JSONDecoder().decode(Probe.self, from: data) else { return 0 }
+        let tracks = probe.streams.map { (language: $0.tags?["language"] ?? "", title: $0.tags?["title"] ?? "") }
+        let mandarin = ["mandarin", "普通话", "国语", "國語"]
+        let cantonese = ["cantonese", "粤", "粵", "广东", "廣東"]
+        return tracks.firstIndex { t in mandarin.contains { t.title.lowercased().contains($0) } }
+            ?? tracks.firstIndex { t in
+                ["chi", "zho", "zh", "cmn"].contains(t.language)
+                    && !cantonese.contains { t.title.lowercased().contains($0) }
+            }
+            ?? 0
     }
 
     /// Subtitle tracks stored inside a video. Chinese ones come first.

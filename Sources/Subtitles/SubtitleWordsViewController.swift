@@ -86,24 +86,24 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
     private var unsorted: [VocabularyWord] = []
     private var userChose = false          // stops automatic selection from overriding the user
     private var generation = 0
-    private var job: SubtitleJob?
-    private var jobVideo: URL?
-    private var jobIsQuiet = false             // started by itself, in the background
-    private var queue: [URL] = []              // videos waiting for background subtitles
+    private let queue: SubtitleQueue
     private let onOpenPopup = NSPopUpButton()
     private var sourceLines: [Cue] = []       // lines of the selected subtitles
-    private var liveLines: [Cue] = []         // lines found so far by the running job
 
     /// The lines to show for the current video: those being made, or the selected file's.
-    var lines: [Cue] { job != nil && jobVideo == videoURL ? liveLines : sourceLines }
+    var lines: [Cue] {
+        if let item = queue.current, item.video == videoURL { return item.lines }
+        return sourceLines
+    }
     var onLines: (([Cue]) -> Void)?
     var onJobStarted: (() -> Void)?
     var onJobStatus: ((_ text: String, _ otherVideo: String?) -> Void)?
 
     /// Speech being transcribed is not on screen anywhere yet, so the player shows it.
     func liveCaption(at time: Int64) -> String? {
-        guard job is Transcriber, !jobIsQuiet, jobVideo == videoURL else { return nil }
-        return liveLines.last { $0.start <= time && time < $0.end }?.text
+        guard let item = queue.current, item.method == .audio, item.origin == .manual,
+              item.video == videoURL else { return nil }
+        return item.lines.last { $0.start <= time && time < $0.end }?.text
     }
 
     private func setSourceLines(_ new: [Cue]) {
@@ -112,7 +112,7 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
     }
 
     /// Whether subtitles are being made, from audio or from the picture.
-    var isWorking: Bool { job != nil }
+    var isWorking: Bool { queue.current != nil }
     var statusText: String { status.stringValue }
 
     var onLookUp: ((String) -> Void)?
@@ -122,8 +122,9 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
     var videoDuration: () -> Double = { 0 }
     var audioTrackIndex: () -> Int = { 0 }
 
-    init(service: DictionaryService) {
+    init(service: DictionaryService, queue: SubtitleQueue) {
         self.service = service
+        self.queue = queue
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -229,11 +230,14 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
         rebuildPopup()
         status.stringValue = "Open a video to see the words in its subtitles."
         updateButtons()
+        queue.observe { [weak self] item, event in self?.queueChanged(item, event) }
     }
 
+    /// A button is off only while the same thing is already queued for this video.
     private func updateButtons() {
-        generateButton.isEnabled = videoURL != nil && job == nil
-        extractButton.isEnabled = videoURL != nil && job == nil
+        for (button, method) in [(generateButton!, SubtitleQueue.Method.audio), (extractButton!, .picture)] {
+            button.isEnabled = videoURL.map { queue.activeItem(for: $0, method: method)?.origin != .manual } ?? false
+        }
     }
 
     // MARK: - Sources
@@ -249,9 +253,10 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
         rebuildPopup()
         status.stringValue = "Looking for subtitles…"
         updateButtons()
+        onLines?(lines)             // it may be being worked on already
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let found = MediaTools.sidecarSubtitles(for: url).map { SubtitleSource.file($0) }
+            let found = SubtitleFiles.find(for: url).map { SubtitleSource.file($0) }
                 + MediaTools.embeddedSubtitles(in: url)
             DispatchQueue.main.async {
                 guard self.videoURL == url else { return }
@@ -456,13 +461,12 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
 
     /// Menu command; asks before the first download.
     func requestGeneration() {
-        if videoURL != nil && job == nil { generatePressed() }
+        if generateButton.isEnabled { generatePressed() }
     }
 
     func generate() {
         guard let video = videoURL else { return }
-        // The new subtitles are also shown on the video.
-        start(Transcriber(audioTrack: audioTrackIndex()), video: video, showOnVideo: true)
+        request(SubtitleQueue.Item(video: video, method: .audio, origin: .manual, audioTrack: audioTrackIndex()))
     }
 
     // MARK: - Subtitles in the picture
@@ -471,8 +475,16 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
 
     func extract(area: CGRect) {
         guard let video = videoURL else { return }
-        // Not shown on the video: the picture already has them.
-        start(BurnedSubtitleExtractor(area: area, duration: videoDuration()), video: video, showOnVideo: false)
+        request(SubtitleQueue.Item(video: video, method: .picture, origin: .manual, area: area,
+                                   duration: videoDuration()))
+    }
+
+    private func request(_ item: SubtitleQueue.Item) {
+        let queued = queue.add(item)
+        updateButtons()
+        if queued !== queue.current, let other = queue.current {
+            status.stringValue = "Next in line, after \(other.video.lastPathComponent)."
+        }
     }
 
     // MARK: - In the background
@@ -480,111 +492,97 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
     @objc private func onOpenChanged() {
         BackgroundSubtitles.onOpen = BackgroundSubtitles(rawValue: onOpenPopup.indexOfSelectedItem) ?? .off
         if BackgroundSubtitles.onOpen == .off {
-            queue = []
+            queue.active.filter { $0.origin == .onOpen && $0 !== queue.current }.forEach(queue.cancel)
         } else if let video = videoURL, sourceLines.isEmpty {
             startInBackground(video)          // the video already open counts too
         }
     }
 
     /// Makes subtitles the chosen way without touching playback or the visible tab.
-    /// One video is worked on at a time; others wait their turn.
     func startInBackground(_ video: URL) {
-        let method = BackgroundSubtitles.onOpen
-        guard method != .off, video.isFileURL, !hasMadeSubtitles(video, method) else { return }
-        if job != nil {
-            if jobVideo != video && !queue.contains(video) { queue.append(video) }
+        let setting = BackgroundSubtitles.onOpen
+        guard setting != .off, video.isFileURL else { return }
+        let method: SubtitleQueue.Method = setting == .picture ? .picture : .audio
+        guard SubtitleFiles.made(for: video, tag: method.tag) == nil else { return }
+        if method == .picture && BackgroundSubtitles.savedArea == nil {
+            status.stringValue = "Draw the box once with “Extract Burned-in Subtitles…”. "
+                + "It is then reused automatically."
             return
         }
-        switch method {
-        case .picture:
-            guard let area = BackgroundSubtitles.savedArea else {
-                status.stringValue = "Draw the box once with “Extract Burned-in Subtitles…”. "
-                    + "It is then reused automatically."
-                return
+        if method == .audio && Transcriber.needsDownload {
+            status.stringValue = "Use “Generate Subtitles from Audio” once to download the speech model."
+            return
+        }
+        let isOpen = video == videoURL
+        queue.add(SubtitleQueue.Item(
+            video: video, method: method, origin: .onOpen,
+            area: method == .picture ? BackgroundSubtitles.savedArea : nil,
+            audioTrack: isOpen && method == .audio ? audioTrackIndex() : nil,
+            duration: isOpen ? videoDuration() : 0))
+    }
+
+    // MARK: - Progress
+
+    private func queueChanged(_ item: SubtitleQueue.Item, _ event: SubtitleQueue.Event) {
+        let isOpen = item.video == videoURL
+        let name = item.video.lastPathComponent
+        switch event {
+        case .added:
+            break
+        case .started:
+            progressRow.isHidden = false
+            progressLabel.stringValue = name
+            progressBar.isIndeterminate = true
+            progressBar.startAnimation(nil)
+            if isOpen {
+                // Replaces the "No subtitles found" advice while the work is under way.
+                if words.isEmpty { status.stringValue = "Words appear here when the subtitles are ready." }
+                onLines?(lines)
+                if item.origin == .manual { onJobStarted?() }
             }
-            let duration = video == videoURL ? videoDuration() : 0
-            start(BurnedSubtitleExtractor(area: area, duration: duration), video: video,
-                  showOnVideo: false, quiet: true)
-        case .audio:
-            guard !Transcriber.needsDownload else {
-                status.stringValue = "Use “Generate Subtitles from Audio” once to download the speech model."
-                return
+        case .progress:
+            guard case .working(let stage, let fraction) = item.state else { return }
+            let percent = fraction.map { " \(Int($0 * 100))%" } ?? ""
+            progressLabel.stringValue = "\(name)\(percent)\n\(stage)"
+            progressBar.isIndeterminate = fraction == nil
+            if let fraction = fraction { progressBar.doubleValue = fraction }
+            else { progressBar.startAnimation(nil) }
+            // Recognised text is left out here; the lines themselves are listed.
+            let summary = stage.components(separatedBy: "…").first.map { $0 + "…" } ?? stage
+            onJobStatus?(summary + percent, isOpen ? nil : name)
+        case .lines:
+            if isOpen { onLines?(lines) }
+        case .finished:
+            if queue.current == nil || queue.current === item {
+                progressRow.isHidden = true
+                onJobStatus?("", nil)
             }
-            let track = video == videoURL ? audioTrackIndex() : 0
-            start(Transcriber(audioTrack: track), video: video, showOnVideo: false, quiet: true)
-        case .off:
+            if isOpen { finished(item) }
+        }
+        updateButtons()
+    }
+
+    /// The work for the open video has ended. (The batch window reports on other videos.)
+    private func finished(_ item: SubtitleQueue.Item) {
+        onLines?(lines)
+        switch item.state {
+        case .done(let url):
+            // A transcription asked for here is also shown on the video; burned-in text is
+            // already in the picture.
+            if item.origin == .manual && item.method == .audio { onSubtitleGenerated?(url) }
+            add(url)
+        case .failed(let message):
+            status.stringValue = message
+        case .cancelled:
+            status.stringValue = item.method == .audio
+                ? "Subtitle generation cancelled." : "Subtitle extraction cancelled."
+        case .alreadyDone, .waiting, .working:
             break
         }
     }
 
-    /// Whether subtitles made this way were saved for the video before.
-    private func hasMadeSubtitles(_ video: URL, _ method: BackgroundSubtitles) -> Bool {
-        let name = video.deletingPathExtension().lastPathComponent
-            + (method == .picture ? ".zh.ocr" : ".zh.generated")
-        let folders = [video.deletingLastPathComponent(), SubtitleJob.supportFolder.appendingPathComponent("subtitles")]
-        return folders.contains {
-            FileManager.default.fileExists(atPath: $0.appendingPathComponent(name + ".srt").path)
-        }
-    }
-
-    private func start(_ new: SubtitleJob, video: URL, showOnVideo: Bool, quiet: Bool = false) {
-        guard job == nil else { return }
-        job = new
-        jobVideo = video
-        jobIsQuiet = quiet
-        liveLines = []
-        new.onLines = { [weak self] found in
-            guard let self = self, self.job === new else { return }
-            self.liveLines = found
-            self.onLines?(self.lines)
-        }
-        onLines?(lines)
-        if !quiet { onJobStarted?() }
-        updateButtons()
-        progressRow.isHidden = false
-        // Replaces the "No subtitles found" advice while the work is under way.
-        if words.isEmpty && video == videoURL {
-            status.stringValue = "Words appear here when the subtitles are ready."
-        }
-        let name = video.lastPathComponent
-        new.start(video: video, progress: { [weak self] stage, fraction in
-            guard let self = self, self.job === new else { return }
-            let percent = fraction.map { " \(Int($0 * 100))%" } ?? ""
-            self.progressLabel.stringValue = "\(name)\(percent)\n\(stage)"
-            self.progressBar.isIndeterminate = fraction == nil
-            if let fraction = fraction { self.progressBar.doubleValue = fraction }
-            else { self.progressBar.startAnimation(nil) }
-            // Recognised text is left out here; the lines themselves are listed.
-            let summary = stage.components(separatedBy: "…").first.map { $0 + "…" } ?? stage
-            self.onJobStatus?(summary + percent, video == self.videoURL ? nil : name)
-        }, completion: { [weak self] result in
-            guard let self = self else { return }
-            self.job = nil
-            self.jobVideo = nil
-            self.progressRow.isHidden = true
-            self.updateButtons()
-            self.onJobStatus?("", nil)
-            self.onLines?(self.lines)
-            switch result {
-            case .success(let url)?:
-                if self.videoURL == video {
-                    if showOnVideo { self.onSubtitleGenerated?(url) }
-                    self.add(url)
-                } else {
-                    self.status.stringValue = "Saved \(url.lastPathComponent) for \(name)."
-                }
-            case .failure(let error)?:
-                self.status.stringValue = error.localizedDescription
-            case nil:
-                self.status.stringValue = new is Transcriber
-                    ? "Subtitle generation cancelled." : "Subtitle extraction cancelled."
-            }
-            if !self.queue.isEmpty { self.startInBackground(self.queue.removeFirst()) }
-        })
-    }
-
+    /// The Cancel button stops the work in progress; anything else queued carries on.
     @objc func cancelGeneration() {
-        queue = []
-        job?.cancel()
+        if let item = queue.current { queue.cancel(item) }
     }
 }

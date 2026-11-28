@@ -12,6 +12,7 @@ the screenshot, the audio, pinyin, word meanings and an English translation.
 - **Offline dictionary** beside the video: Chinese–English and Chinese–Chinese.
 - **Subtitles from anywhere**: files, tracks inside the video, text **burned into the picture**
   (OCR), or the **audio** itself (speech recognition). Both run on your Mac, in the background.
+- **Batch mode**: drop a whole season and make all its subtitle files in one go.
 - **Clickable lines**: jump back to any moment, look up its words, or list every word in the show.
 - **Anki cards** sent straight into Anki.
 
@@ -68,8 +69,29 @@ soon as a video opens, without touching playback, and further videos wait their 
 option needs the model to have been downloaded once.
 
 Results are saved beside the video as `<name>.zh.ocr.srt` or `<name>.zh.generated.srt`; existing
-files are never replaced. On an M2 Max, reading a 24-minute episode from the picture took about 3
+files are never replaced. If that folder cannot be written, they are kept in
+`~/Library/Application Support/MandarinPlayer/subtitles/` and still found. On an M2 Max, reading a 24-minute episode from the picture took about 3
 minutes, and transcribing the audio is faster.
+
+### Batch subtitles
+
+Drag **several videos, or a folder**, onto the player, or choose **File → Batch Subtitles…**
+(⌘B) and drop them there. Playback is not interrupted.
+
+![The batch window](docs/images/batch.jpg)
+
+1. Choose **The picture** or **The audio**. For the picture, **Set Box…** marks the subtitles on one
+   video; the same box is used for all of them, so batch together videos whose subtitles sit in
+   the same place.
+2. Click **Start**. Videos are done one at a time. Those that already have subtitles of that kind
+   are skipped. **Stop All** stops the batch; finished files are kept.
+
+A folder contributes the videos directly inside it. For audio, the track labelled Mandarin (or
+Chinese) is used.
+
+**Making cards later:** double-click a finished video in this window, or open it as usual at any
+time. Its saved subtitles load at once into the **Lines** tab, so ＋ and `C` work immediately
+without reading or transcribing it again.
 
 ### Lines and words
 
@@ -159,6 +181,7 @@ pictures**, so that its front does not show the answer.
 | `F` or double-click | Full screen |
 | ⌘F or `/` | Search the dictionary |
 | Esc (in an empty search box), or click the video | Return to the player keys |
+| ⌘B | Batch subtitles |
 | ⌘D | Show / hide the sidebar |
 | ⌘L / ⌘J | Words / Lines tab |
 | ⌘E | Definitions in English / Chinese |
@@ -172,7 +195,7 @@ pictures**, so that its front does not show the answer.
 | `Sources/App` | Window, menus, preferences | Shortcuts and layout |
 | `Sources/Player` | libVLC wrapper, video view, subtitle box | Playback |
 | `Sources/Dictionary` | Search, pinyin, word splitting, definitions | Dictionaries |
-| `Sources/Subtitles` | Parsing, OCR, speech recognition, word and line lists | `BurnedSubtitleExtractor.swift`, `Transcriber.swift` |
+| `Sources/Subtitles` | Parsing, OCR, speech recognition, the job queue and batch window, word and line lists | `BurnedSubtitleExtractor.swift`, `Transcriber.swift` |
 | `Sources/Anki` | Note type, AnkiConnect, `.apkg`, saved cards, translation | `AnkiNoteType.swift` for card design |
 | `tools`, `fetch-deps.sh`, `build.sh` | Downloads, data conversion, app packaging | Versions of VLC and models |
 
@@ -184,7 +207,7 @@ It is plain Swift compiled by `build.sh`, with no Xcode project and no Swift pac
 
 ## Limits
 
-- No playlist; one video plays at a time.
+- No playlist; one video plays at a time. The batch list is not kept after quitting.
 - OCR can misread white text on bright backgrounds. Speech recognition often gets names wrong.
 - Pronunciation follows the word a character is in. For words with several readings, one usual
   reading is assumed.

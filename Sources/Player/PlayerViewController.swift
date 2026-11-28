@@ -98,6 +98,7 @@ final class PlayerViewController: NSViewController {
 
     var onToggleDictionary: (() -> Void)?
     var onFileOpened: ((URL) -> Void)?
+    var onSeveralVideos: (([URL]) -> Void)?
     var onTick: ((Int64) -> Void)?
     var onSubtitleAdded: ((URL) -> Void)?
 
@@ -191,25 +192,41 @@ final class PlayerViewController: NSViewController {
 
     // MARK: - Opening files
 
-    /// Opens the first video; subtitle files in the same drop are attached to it.
+    /// Opens a video; subtitle files in the same drop are attached to it. Several videos, or a
+    /// folder, go to the batch window instead and leave playback alone.
     func open(_ urls: [URL]) {
         guard player != nil else { return }
+        let videos = SubtitleFiles.videos(in: urls)
+        if videos.count > 1 || urls.contains(where: \.hasDirectoryPath) {
+            onSeveralVideos?(videos)
+            return
+        }
         let isSubtitle = { (url: URL) in Self.subtitleExtensions.contains(url.pathExtension.lowercased()) }
         let subtitles = urls.filter(isSubtitle)
         if let video = urls.first(where: { !isSubtitle($0) }) {
             // Subtitles read from the picture must not be drawn over it again. If there are any,
             // load the other subtitle files by hand instead of letting VLC find them.
-            let beside = video.isFileURL ? MediaTools.sidecarSubtitles(for: video) : []
-            let isCopy = { (url: URL) in url.lastPathComponent.contains(".zh.ocr") }
-            let hasCopy = beside.contains(where: isCopy)
+            // VLC would also load files of other videos whose names merely begin the same way.
+            let beside = video.isFileURL ? SubtitleFiles.find(for: video) : []
+            let isCopy = { (url: URL) in url.lastPathComponent.contains("." + SubtitleFiles.pictureTag) }
+            let stem = video.deletingPathExtension().lastPathComponent
+            let strangers = (try? FileManager.default.contentsOfDirectory(
+                atPath: video.deletingLastPathComponent().path))?.contains { file in
+                    let base = (file as NSString).deletingPathExtension
+                    return Self.subtitleExtensions.contains((file as NSString).pathExtension.lowercased())
+                        && base.lowercased().hasPrefix(stem.lowercased())
+                        && !SubtitleFiles.name(base, belongsTo: stem)
+                } ?? false
+            let byHand = strangers || beside.contains(where: isCopy)
             endAreaSelection()
-            guard player.open(video, autodetectSubtitles: !hasCopy) else {
+            guard player.open(video, autodetectSubtitles: !byHand) else {
                 overlay.flash("Could not open \(video.lastPathComponent)")
                 return
             }
             overlay.placeholder.isHidden = true
             onFileOpened?(video)
-            if hasCopy { beside.reversed().filter { !isCopy($0) }.forEach { player.addSubtitle($0) } }
+            // The last one added is shown, so the best goes last.
+            if byHand { beside.reversed().filter { !isCopy($0) }.forEach { player.addSubtitle($0) } }
             view.window?.makeFirstResponder(overlay)
             subtitles.forEach(addSubtitle)
         } else {

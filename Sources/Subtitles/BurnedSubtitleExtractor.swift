@@ -112,7 +112,7 @@ final class BurnedSubtitleExtractor: SubtitleJob {
         guard !lines.isEmpty else {
             throw Failure("No Chinese text was found in the box. Draw it around the subtitles and try again.")
         }
-        return try save(SubtitleFile.subRip(lines), for: video, tag: "zh.ocr")
+        return try save(SubtitleFile.subRip(lines), for: video, tag: SubtitleFiles.pictureTag)
     }
 
     /// The text inside the area at one moment, to check where the box is.

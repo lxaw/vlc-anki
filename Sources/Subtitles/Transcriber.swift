@@ -25,9 +25,10 @@ final class Transcriber: SubtitleJob {
         models.contains { !FileManager.default.fileExists(atPath: modelFolder.appendingPathComponent($0.name).path) }
     }
 
-    private let audioTrack: Int
+    private let audioTrack: Int?
 
-    init(audioTrack: Int) {
+    /// `audioTrack` counts the audio tracks from 0; nil picks the Mandarin one.
+    init(audioTrack: Int?) {
         self.audioTrack = audioTrack
     }
 
@@ -44,7 +45,7 @@ final class Transcriber: SubtitleJob {
 
         report("Reading the audio…", nil)
         let audio = work.appendingPathComponent("audio.wav")
-        try launch(ffmpeg, ["-nostdin", "-v", "error", "-i", video.path, "-map", "0:a:\(audioTrack)",
+        try launch(ffmpeg, ["-nostdin", "-v", "error", "-i", video.path, "-map", "0:a:\(audioTrack ?? MediaTools.mandarinAudioTrack(in: video))",
                             "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", audio.path],
                    failure: "No audio could be read from this video.", showDetail: false)
 
@@ -81,7 +82,7 @@ final class Transcriber: SubtitleJob {
         guard !lines.isEmpty else { throw Failure("No speech was found in this video.") }
         // Whisper sometimes writes traditional characters; keep the output consistent.
         let text = SubtitleFile.subRip(lines)
-        return try save(EntryFormatter.simplified(text), for: video, tag: "zh.generated")
+        return try save(EntryFormatter.simplified(text), for: video, tag: SubtitleFiles.audioTag)
     }
 
     /// `onOutput` receives each line the program prints; `onLine` its progress messages.
