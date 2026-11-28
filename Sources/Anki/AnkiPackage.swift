@@ -14,7 +14,13 @@ struct AnkiCard: Codable, Equatable {
     let image: String
     var english: String? = nil // translation of the whole sentence; optional so older lists still load
     var noteID: Int? = nil     // set once the card is in Anki
+    var clipStart: Int64? = nil, clipEnd: Int64? = nil      // the audio, if adjusted by hand
+    var version: Int? = nil    // counts corrections, which need new media file names
     var isInAnki: Bool { noteID != nil }
+
+    /// The stretch of audio on the card: a little more than the line, since subtitle times are
+    /// not exact.
+    var clip: (from: Int64, to: Int64) { (clipStart ?? max(0, start - 250), clipEnd ?? end + 300) }
 }
 
 /// Writes an .apkg file that Anki can import: a zip of an SQLite collection and the media.

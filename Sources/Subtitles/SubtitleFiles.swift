@@ -71,6 +71,14 @@ enum SubtitleFiles {
         find(for: video).first { $0.lastPathComponent.contains(".\(tag)") }
     }
 
+    /// The video after this one in its folder.
+    static func next(after video: URL) -> URL? {
+        let all = videos(in: [video.deletingLastPathComponent()])
+        guard let i = all.firstIndex(where: { $0.lastPathComponent == video.lastPathComponent }),
+              i + 1 < all.count else { return nil }
+        return all[i + 1]
+    }
+
     /// The videos among some files. Folders contribute the videos directly inside them, in the
     /// order a person would number them.
     static func videos(in urls: [URL]) -> [URL] {

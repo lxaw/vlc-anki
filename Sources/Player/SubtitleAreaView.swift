@@ -67,9 +67,11 @@ final class SubtitleAreaView: NSView {
     override func resetCursorRects() { addCursorRect(pictureRect, cursor: .crosshair) }
 
     /// Where the picture is drawn: centred and scaled to fit, as VLC does.
-    var pictureRect: CGRect {
-        let scale = min(bounds.width / videoSize.width, bounds.height / videoSize.height)
-        let size = CGSize(width: videoSize.width * scale, height: videoSize.height * scale)
+    var pictureRect: CGRect { Self.pictureRect(video: videoSize, in: bounds) }
+
+    static func pictureRect(video: CGSize, in bounds: CGRect) -> CGRect {
+        let scale = min(bounds.width / video.width, bounds.height / video.height)
+        let size = CGSize(width: video.width * scale, height: video.height * scale)
         return CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
                       width: size.width, height: size.height)
     }

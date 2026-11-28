@@ -214,6 +214,50 @@ check(SubtitleFiles.videos(in: [shows]).map { $0.lastPathComponent } == ["ep1.mk
 check(SubtitleFiles.videos(in: [first, first, shows.appendingPathComponent("notes.txt")]).count == 1, "no repeats or other files")
 try? FileManager.default.removeItem(at: scratch)
 
+// Moving between lines.
+let spoken3 = [Cue(start: 1000, end: 3000, text: "一"), Cue(start: 3000, end: 5000, text: "二"), Cue(start: 8000, end: 9000, text: "三")]
+check(LineNavigation.current(spoken3, at: 500) == nil && LineNavigation.current(spoken3, at: 800) == 0
+      && LineNavigation.current(spoken3, at: 6000) == 1, "current line, allowing for the lead-in")
+check(LineNavigation.previous(spoken3, at: 4000) == 0 && LineNavigation.previous(spoken3, at: 1500) == nil
+      && LineNavigation.next(spoken3, at: 4000) == 2 && LineNavigation.next(spoken3, at: 8500) == nil, "previous and next")
+check(LineNavigation.finished(spoken3, from: 3000, to: 3200, playFrom: 0)?.text == "一", "line end passed")
+check(LineNavigation.finished(spoken3, from: 3000, to: 3200, playFrom: 2800) == nil, "replaying line 2 does not stop at line 1's end")
+check(LineNavigation.finished(spoken3, from: 1000, to: 9500, playFrom: 0) == nil
+      && LineNavigation.finished(spoken3, from: 5200, to: 5000, playFrom: 0) == nil, "jumps are not playback")
+
+// Resuming and the next episode.
+let place = FileManager.default.temporaryDirectory.appendingPathComponent("mp-resume-\(UUID().uuidString)")
+try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+for name in ["e1.mkv", "e2.mkv", "e10.mkv"] { FileManager.default.createFile(atPath: place.appendingPathComponent(name).path, contents: Data(name.utf8)) }
+let e1 = place.appendingPathComponent("e1.mkv"), store = place.appendingPathComponent("positions.json")
+ResumeStore(file: store).record(e1, position: 600_000, duration: 1_400_000)
+check(ResumeStore(file: store).position(for: e1) == 600_000, "position remembered")
+ResumeStore(file: store).record(e1, position: 10_000, duration: 1_400_000)
+check(ResumeStore(file: store).position(for: e1) == 600_000, "the first seconds do not overwrite it")
+ResumeStore(file: store).record(e1, position: 1_390_000, duration: 1_400_000)
+check(ResumeStore(file: store).position(for: e1) == nil, "finished videos start over")
+check(SubtitleFiles.next(after: e1)?.lastPathComponent == "e2.mkv"
+      && SubtitleFiles.next(after: place.appendingPathComponent("e2.mkv"))?.lastPathComponent == "e10.mkv"
+      && SubtitleFiles.next(after: place.appendingPathComponent("e10.mkv")) == nil, "next episode")
+try? FileManager.default.removeItem(at: place)
+
+// Known words from Anki fields.
+let studied = KnownWords.plainText("<div>我昨天去銀行{{c1::取錢::hint}}</div>&nbsp;[sound:a.mp3]")
+check(studied.trimmingCharacters(in: .whitespaces) == "我昨天去銀行取錢", "field markup removed: \(studied)")
+let learned = Set(dictionary.words(in: studied).map { $0.entry.simplified })
+check(["银行", "取钱", "昨天"].allSatisfy(learned.contains), "traditional notes make simplified words known: \(learned)")
+check(dictionary.newWords(in: "我昨天去银行取钱", known: learned).isEmpty, "all known")
+check(dictionary.newWords(in: "银行关门了，银行关门了", known: learned.union(["了"])) == ["关门"], "one new word, listed once")
+check(!dictionary.newWords(in: "我昨天去北京", known: learned).contains("北京"), "names are not new words")
+check(KnownWords.textField([[("English", "hi"), ("Pinyin", ""), ("Hanzi", "好"), ("Extra Info", "好")]]) == "Hanzi"
+      && KnownWords.textField([[("Map", "x"), ("Name in simplified Chinese", "河北")]]) == "Name in simplified Chinese"
+      && KnownWords.textField([[("Front", "cat")]]) == nil, "which field holds the Chinese")
+check(KnownWords.query(deck: "a_b::\"c\"", level: .studied) == "deck:\"a\\_b::\\\"c\\\"\" -is:new", "deck names are escaped")
+check(KnownWords.query(deck: "d", level: .mature) == "deck:\"d\" prop:ivl>=21"
+      && KnownWords.query(deck: "d", level: .all) == "deck:\"d\"", "import levels")
+check(KnownWords.suggestedDecks(["Default", "Languages::中文", "Languages::中文::Names", "Mandarin"])
+      == ["Languages::中文", "Mandarin"], "suggested decks")
+
 print(String(format: "Slowest search: %.0f ms", slowest * 1000))
 print(failures == 0 ? "All dictionary tests passed." : "\(failures) test(s) failed.")
 exit(failures == 0 ? 0 : 1)

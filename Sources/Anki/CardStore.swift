@@ -47,13 +47,53 @@ final class CardStore {
             }
             completion(result)
         }
-        let chinese = Preferences.chineseDefinitions, traditional = Preferences.traditionalCharacters
+        let card = AnkiCard(id: id, video: video.lastPathComponent, start: line.start, end: line.end,
+                            text: line.text, pinyin: "", colored: "", meanings: "",
+                            audio: "mp_\(id).mp3", image: "mp_\(id).jpg")
+        build(card, video: video, audioTrack: audioTrack, cover: cover, annotate: true, completion: finish)
+    }
 
-        service.perform({ [service] dictionary -> (pinyin: String, colored: String, meanings: String) in
-            let sentence = dictionary.toneMarked(line.text)
+    /// Corrects a saved card. The card keeps its identity; its audio and picture are made again
+    /// under new names, and its pinyin, words and translation too if the sentence changed.
+    func update(_ id: String, text: String, from: Int64, to: Int64, video: URL, audioTrack: Int, cover: CGRect?,
+                completion: @escaping (Result<(card: AnkiCard, textChanged: Bool), Error>) -> Void) {
+        guard let old = card(id), !adding.contains(id) else { return }
+        adding.insert(id)
+        let changed = text != old.text
+        let version = (old.version ?? 1) + 1
+        var next = AnkiCard(id: id, video: old.video, start: old.start, end: old.end, text: text,
+                            pinyin: old.pinyin, colored: old.colored, meanings: old.meanings,
+                            audio: "mp_\(id)_v\(version).mp3", image: "mp_\(id)_v\(version).jpg")
+        next.english = changed ? nil : old.english
+        next.noteID = old.noteID
+        next.clipStart = from
+        next.clipEnd = to
+        next.version = version
+        build(next, video: video, audioTrack: audioTrack, cover: cover, annotate: changed) { result in
+            self.adding.remove(id)
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let made):
+                guard let i = self.cards.firstIndex(where: { $0.id == id }) else { return }
+                self.delete(self.cards[i])
+                self.cards[i] = made
+                self.save()
+                completion(.success((made, changed)))
+            }
+        }
+    }
+
+    /// Fills in a card's pinyin and words if asked, and cuts its media. Calls back on the main thread.
+    private func build(_ draft: AnkiCard, video: URL, audioTrack: Int, cover: CGRect?, annotate: Bool,
+                       completion: @escaping (Result<AnkiCard, Error>) -> Void) {
+        let chinese = Preferences.chineseDefinitions, traditional = Preferences.traditionalCharacters
+        service.perform({ [service] dictionary -> AnkiCard in
+            guard annotate else { return draft }
+            let sentence = dictionary.toneMarked(draft.text)
             var seen = Set<String>()
             let definitions = chinese ? try service.chineseDefinitions() : nil
-            let rows = dictionary.words(in: line.text).filter { seen.insert($0.word).inserted }.map { word, entry in
+            let rows = dictionary.words(in: draft.text).filter { seen.insert($0.word).inserted }.map { word, entry in
                 var gloss = entry.definitions.filter { !$0.hasPrefix("CL:") }.prefix(3)
                     .map(EntryFormatter.readable).joined(separator: "; ")
                 if let reading = definitions?.readings(traditional: entry.traditional, simplified: entry.simplified,
@@ -67,22 +107,27 @@ final class CardStore {
                     + "<td style=\"white-space: normal\">\(cells[2])</td></tr>"
             }
             let header = "<tr><th>Word</th><th>Pinyin</th><th>\(chinese ? "释义" : "English")</th></tr>"
-            return (sentence.pinyin, sentence.html, "<table>\(header)\(rows.joined())</table>")
+            var card = AnkiCard(id: draft.id, video: draft.video, start: draft.start, end: draft.end,
+                                text: draft.text, pinyin: sentence.pinyin, colored: sentence.html,
+                                meanings: "<table>\(header)\(rows.joined())</table>",
+                                audio: draft.audio, image: draft.image)
+            card.english = draft.english
+            card.noteID = draft.noteID
+            card.clipStart = draft.clipStart
+            card.clipEnd = draft.clipEnd
+            card.version = draft.version
+            return card
         }, completion: { result in
             switch result {
             case .failure(let error):
-                finish(.failure(error))
-            case .success(let notes):
+                completion(.failure(error))
+            case .success(let card):
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let card = AnkiCard(id: id, video: video.lastPathComponent, start: line.start, end: line.end,
-                                        text: line.text, pinyin: notes.pinyin, colored: notes.colored,
-                                        meanings: notes.meanings,
-                                        audio: "mp_\(id).mp3", image: "mp_\(id).jpg")
                     let made = Result { () -> AnkiCard in
                         try Self.makeMedia(card, video: video, audioTrack: audioTrack, cover: cover)
                         return card
                     }
-                    DispatchQueue.main.async { finish(made) }
+                    DispatchQueue.main.async { completion(made) }
                 }
             }
         })
@@ -101,9 +146,8 @@ final class CardStore {
             if !done || size == 0 { throw AnkiPackage.Failure(errorDescription: failure) }
         }
 
-        // A little extra on both sides, since subtitle times are not exact.
-        let from = max(0, card.start - 250)
-        try run(["-ss", seconds(from), "-t", seconds(card.end + 300 - from), "-i", video.path,
+        let clip = card.clip
+        try run(["-ss", seconds(clip.from), "-t", seconds(clip.to - clip.from), "-i", video.path,
                  "-map", "0:a:\(audioTrack)", "-vn", "-ac", "1", "-c:a", "libmp3lame", "-q:a", "4"],
                 makes: card.audio, failure: "The audio for this line could not be cut from the video.")
 

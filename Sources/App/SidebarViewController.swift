@@ -5,11 +5,13 @@ final class SidebarViewController: NSViewController {
     let dictionary: DictionaryViewController
     let subtitleWords: SubtitleWordsViewController
     let lines: LinesViewController
+    let service: DictionaryService
+    let known = KnownWords()
     private let tabs = NSSegmentedControl(labels: ["Dictionary", "Words", "Lines"],
                                           trackingMode: .selectOne, target: nil, action: nil)
 
     init(queue: SubtitleQueue) {
-        let service = DictionaryService()
+        service = DictionaryService()
         dictionary = DictionaryViewController(service: service)
         subtitleWords = SubtitleWordsViewController(service: service, queue: queue)
         lines = LinesViewController(store: CardStore(service: service))

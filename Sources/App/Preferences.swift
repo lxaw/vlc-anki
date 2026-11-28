@@ -54,3 +54,21 @@ enum CoverAreas {
         UserDefaults.standard.set(all, forKey: key)
     }
 }
+
+/// Where subtitles are burned into each video's picture, recorded when they are read, so that
+/// listening mode can hide them.
+enum BurnedAreas {
+    private static let key = "burnedAreas"
+
+    static func area(for video: URL) -> CGRect? {
+        let all = UserDefaults.standard.dictionary(forKey: key) as? [String: [Double]]
+        guard let v = all?[video.lastPathComponent], v.count == 4 else { return nil }
+        return CGRect(x: v[0], y: v[1], width: v[2], height: v[3])
+    }
+
+    static func set(_ area: CGRect, for video: URL) {
+        var all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        all[video.lastPathComponent] = [area.minX, area.minY, area.width, area.height].map(Double.init)
+        UserDefaults.standard.set(all, forKey: key)
+    }
+}

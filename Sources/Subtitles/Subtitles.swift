@@ -319,6 +319,15 @@ extension ChineseDictionary {
         return (html, spoken.joined(separator: " "))
     }
 
+    /// The words of a sentence that are not among `known` (simplified forms), as written there.
+    /// Names do not count: they are not vocabulary to learn.
+    func newWords(in sentence: String, known: Set<String>) -> [String] {
+        var seen = Set<String>()
+        return words(in: sentence).filter { word, entry in
+            !known.contains(entry.simplified) && entry.pinyin.first?.isUppercase != true && seen.insert(word).inserted
+        }.map { $0.word }
+    }
+
     /// Every dictionary word in the subtitles, in order of first appearance.
     func vocabulary(of cues: [Cue]) -> [VocabularyWord] {
         var order: [String] = []

@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var filesToOpen: [URL] = []
     private var isReady = false
 
+    private(set) var study: StudyController!
     private let translator = Translator()
     private let audioMenu = NSMenu(title: "Audio")
     private let subtitleMenu = NSMenu(title: "Subtitles")
@@ -47,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        study?.record()
         subtitleQueue.cancelAll()
     }
 
@@ -91,10 +93,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         _ = words.view               // load it now so it can follow the player while hidden
         let lines = sidebar.lines
         _ = lines.view
+        study = StudyController(player: playerController, lines: lines)
+        lines.onTogglePause = { [weak self] in self?.study.pausesAfterLines.toggle() }
+        let known = sidebar.known, service = sidebar.service
+        words.knownWords = { known.words }
+        lines.annotate = { cues, done in
+            guard known.updated != nil else { return done(nil) }
+            let studied = known.words
+            service.perform({ dictionary in
+                Dictionary(cues.map { ($0.start, dictionary.newWords(in: $0.text, known: studied)) },
+                           uniquingKeysWith: { first, _ in first })
+            }, completion: { done(try? $0.get()) })
+        }
+        lines.onKnownWords = { [weak self] in self?.chooseKnownWords() }
+        NotificationCenter.default.addObserver(forName: KnownWords.changed, object: nil, queue: .main) { _ in
+            lines.findNewWords()
+            words.knownWordsChanged()
+        }
+        // Brought up to date once a day when Anki happens to be open; otherwise the saved words are used.
+        if let updated = known.updated, Date().timeIntervalSince(updated) > 20 * 3600 {
+            known.refresh(service: service) { _ in }
+        }
+        lines.onPlayClip = { [weak self] in self?.study.playClip(from: $0, to: $1) }
+        lines.onCorrectLine = { words.correct($0, to: $1) }
+        lines.onToggleListening = { [weak self] in self?.study.toggleListening() }
         playerController.onFileOpened = { [weak self] url in
             self?.window.title = url.lastPathComponent
             NSDocumentController.shared.noteNewRecentDocumentURL(url)
             words.videoOpened(url)
+            self?.study.opened(url)
+        }
+        playerController.onEnded = { [weak self] in
+            guard let self = self, let video = self.playerController.player?.currentURL else { return }
+            self.study.record()
+            if let next = SubtitleFiles.next(after: video) {
+                self.playerController.overlay.flash("Next: \(next.lastPathComponent) (N)", seconds: 12)
+            }
         }
         playerController.onSeveralVideos = { [weak self] in self?.showBatch(adding: $0) }
         batch.onOpenVideo = { [weak self] video in
@@ -108,8 +142,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         batch.onSetBox = { [weak self] video in self?.drawBatchBox(on: video) }
         batch.playingVideo = { [weak self] in self?.playerController.player?.currentURL }
         playerController.onTick = { [weak self] time in
+            guard let self = self else { return }
+            self.study.tick(time)
             lines.playbackMoved(to: time)
-            self?.playerController.caption = words.liveCaption(at: time)
+            self.playerController.caption = self.study.isListening ? nil : words.liveCaption(at: time)
         }
         words.onLines = { lines.show($0, video: words.videoURL) }
         words.onJobStatus = { lines.showJobStatus($0, otherVideo: $1) }
@@ -119,10 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         words.onJobStarted = { [weak self] in self?.sidebar.showLines() }
         // Choosing a line goes back to that part of the show and plays it.
-        lines.onSeek = { [weak self] in
-            self?.playerController.player?.seek(to: $0)
-            self?.playerController.player?.resume()
-        }
+        lines.onSeek = { [weak self] in self?.study.play(from: $0) }
         lines.onLookUp = { [weak self] text in
             self?.sidebar.showDictionary()
             self?.sidebar.dictionary.search(for: text)
@@ -156,6 +189,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             guard let self = self else { return }
             self.window.makeFirstResponder(self.playerController.overlay)
         }
+    }
+
+    // MARK: - Studying
+
+    private(set) lazy var knownWindow = KnownWordsWindowController(known: sidebar.known, service: sidebar.service)
+
+    @objc private func chooseKnownWords() {
+        knownWindow.showWindow(nil)
+        knownWindow.window?.makeKeyAndOrderFront(nil)
+        knownWindow.reload()
+    }
+
+    @objc private func replayLine() { study.replayLine() }
+    @objc private func previousLine() { study.previousLine() }
+    @objc private func nextLine() { study.nextLine() }
+    @objc private func togglePauseAfterLines() { study.pausesAfterLines.toggle() }
+    @objc private func toggleListening() { study.toggleListening() }
+    @objc private func peek() { study.peek() }
+    @objc private func startOver() { study.startOver() }
+
+    @objc private func nextEpisode() {
+        guard let video = playerController.player?.currentURL else { return }
+        if let next = SubtitleFiles.next(after: video) { playerController.open([next]) }
+        else { playerController.overlay.flash("No later video in this folder") }
     }
 
     // MARK: - Batch
@@ -229,6 +286,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             case "h": player.shiftSubtitles(by: 100)
             case "/": searchDictionary()
             case "c": makeCard()
+            case "r": study.replayLine()
+            case ",": study.previousLine()
+            case ".": study.nextLine()
+            case "p": study.pausesAfterLines.toggle()
+            case "l": study.toggleListening()
+            case "v": study.peek()
+            case "n": nextEpisode()
+            case "0": study.startOver()
             default: return false
             }
         }
@@ -326,6 +391,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     // MARK: - Menus
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(togglePauseAfterLines) { item.state = study?.pausesAfterLines == true ? .on : .off }
+        if item.action == #selector(toggleListening) { item.state = study?.isListening == true ? .on : .off }
         if item.action == #selector(toggleChinese) { item.state = Preferences.chineseDefinitions ? .on : .off }
         if item.action == #selector(toggleTraditional) { item.state = Preferences.traditionalCharacters ? .on : .off }
         if item.action == #selector(generateSubtitles) || item.action == #selector(extractSubtitles) {
@@ -427,6 +494,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item("Slower  ([)", #selector(slower)),
             item("Faster  (])", #selector(faster)),
             item("Normal Speed  (=)", #selector(normalSpeed)),
+            .separator(),
+            item("Replay Line  (R)", #selector(replayLine)),
+            item("Previous Line  (,)", #selector(previousLine)),
+            item("Next Line  (.)", #selector(nextLine)),
+            item("Pause After Each Line  (P)", #selector(togglePauseAfterLines)),
+            .separator(),
+            item("Listening Mode  (L)", #selector(toggleListening)),
+            item("Peek at This Line  (V)", #selector(peek)),
+            .separator(),
+            item("Next Episode  (N)", #selector(nextEpisode)),
+            item("Start from the Beginning  (0)", #selector(startOver)),
         ]))
         for dynamic in [audioMenu, subtitleMenu] {
             dynamic.delegate = self
@@ -439,6 +517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item("Export Cards to a File…", #selector(exportCards)),
             .separator(),
             item("Add Missing Translations in Anki", #selector(fillTranslations)),
+            item("Known Words…", #selector(chooseKnownWords)),
         ]))
         add(menu("View", [
             item("Show / Hide Sidebar", #selector(toggleDictionary), "d"),

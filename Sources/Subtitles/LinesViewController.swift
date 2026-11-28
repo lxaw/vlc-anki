@@ -56,13 +56,29 @@ private final class LineCell: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show(_ cue: Cue, saved: AnkiCard?) {
+    func show(_ cue: Cue, saved: AnkiCard?, hidden: Bool, new: [String]) {
         time.title = PlayerViewController.clock(cue.start)
-        line.stringValue = cue.text
+        let text = NSMutableAttributedString(string: hidden ? "• • •" : cue.text, attributes: [
+            .font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.labelColor,
+        ])
+        if !hidden && !new.isEmpty {
+            for word in new {
+                var from = cue.text.startIndex
+                while let range = cue.text.range(of: word, range: from..<cue.text.endIndex) {
+                    text.addAttribute(.foregroundColor, value: NSColor.systemOrange, range: NSRange(range, in: cue.text))
+                    from = range.upperBound
+                }
+            }
+            text.append(NSAttributedString(string: "  \(new.count) new", attributes: [
+                .font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.systemOrange,
+            ]))
+        }
+        line.attributedStringValue = text
+        lookUp.isHidden = hidden
         let name: String, tip: String, colour: NSColor
         switch saved?.isInAnki {
-        case true?: (name, tip, colour) = ("paperplane.circle.fill", "In Anki", .systemBlue)
-        case false?: (name, tip, colour) = ("checkmark.circle.fill", "Card saved, not sent yet. Click to remove.",
+        case true?: (name, tip, colour) = ("paperplane.circle.fill", "In Anki. Click to correct it.", .systemBlue)
+        case false?: (name, tip, colour) = ("checkmark.circle.fill", "Card saved, not sent yet. Click to edit or remove.",
                                             .systemGreen)
         case nil: (name, tip, colour) = ("plus.circle", "Make an Anki card (C for the current line)",
                                          .secondaryLabelColor)
@@ -84,6 +100,12 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
     private let cover = NSButton(checkboxWithTitle: "Hide burned-in subtitles on card pictures",
                                  target: nil, action: nil)
     private let status = NSTextField(wrappingLabelWithString: "")
+    private let pauseBox = NSButton(checkboxWithTitle: "Pause after each line (P)", target: nil, action: nil)
+    private let listenBox = NSButton(checkboxWithTitle: "Listening: hide subtitles (L)", target: nil, action: nil)
+    private var textHidden = false
+    private var shownLine: Int64?
+    var onTogglePause: (() -> Void)?
+    var onToggleListening: (() -> Void)?
     private let table = NSTableView()
     private let cardCount = NSTextField(labelWithString: "")
     private var sendButton: NSButton!
@@ -91,7 +113,17 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
     private var clearButton: NSButton!
 
     private(set) var lines: [Cue] = []
-    private(set) var currentRow: Int?
+    private(set) var currentRow: Int?           // index in `lines` of the line being spoken
+    private(set) var visible: [Int] = []        // indices of the lines listed, after filtering
+    private let filter = NSSegmentedControl(labels: ["All lines", "New words", "1 new word"],
+                                            trackingMode: .selectOne, target: nil, action: nil)
+    private var knownButton: NSButton!
+    private(set) var newWords: [Int64: [String]] = [:]      // by line start; empty until set up
+    private var annotation = 0
+    /// Finds the unknown words of each line; gives nothing if known words are not set up.
+    var annotate: (([Cue], @escaping ([Int64: [String]]?) -> Void) -> Void)?
+    var onKnownWords: (() -> Void)?
+    private var hasKnownWords = false
     private var video: URL?
     private var jobStatus = ""
     private var jobName: String?           // set when the work is for another video
@@ -120,13 +152,27 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
         cover.target = self
         cover.action = #selector(coverChanged)
         cover.toolTip = "For videos with subtitles in the picture, so a card does not show its answer"
-        for box in [follow, cover] {
+        pauseBox.target = self
+        pauseBox.action = #selector(pauseChanged)
+        listenBox.target = self
+        listenBox.action = #selector(listenChanged)
+        for box in [follow, pauseBox, listenBox, cover] {
             box.controlSize = .small
             box.font = .systemFont(ofSize: 11)
             box.refusesFirstResponder = true
         }
         status.font = .systemFont(ofSize: 11)
         status.textColor = .secondaryLabelColor
+        filter.selectedSegment = 0
+        filter.controlSize = .small
+        filter.segmentDistribution = .fillEqually
+        filter.target = self
+        filter.action = #selector(filterChanged)
+        filter.refusesFirstResponder = true
+        knownButton = NSButton(title: "Known Words…", target: self, action: #selector(knownPressed))
+        knownButton.bezelStyle = .rounded
+        knownButton.controlSize = .small
+        knownButton.refusesFirstResponder = true
 
         table.addTableColumn(NSTableColumn(identifier: LineCell.identifier))
         table.headerView = nil
@@ -159,11 +205,11 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let bottom = NSStackView(views: [cardCount, spacer, clearButton, sendButton])
 
-        for v in [follow, cover, status, scroll, bottom] as [NSView] {
+        for v in [follow, pauseBox, listenBox, cover, filter, knownButton!, status, scroll, bottom] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
-        for v in [follow, cover, status] as [NSView] {
+        for v in [follow, pauseBox, listenBox, cover, status] as [NSView] {
             v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             NSLayoutConstraint.activate([
                 v.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
@@ -172,8 +218,15 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
         }
         NSLayoutConstraint.activate([
             follow.topAnchor.constraint(equalTo: root.topAnchor, constant: 4),
-            cover.topAnchor.constraint(equalTo: follow.bottomAnchor, constant: 4),
-            status.topAnchor.constraint(equalTo: cover.bottomAnchor, constant: 6),
+            pauseBox.topAnchor.constraint(equalTo: follow.bottomAnchor, constant: 4),
+            listenBox.topAnchor.constraint(equalTo: pauseBox.bottomAnchor, constant: 4),
+            cover.topAnchor.constraint(equalTo: listenBox.bottomAnchor, constant: 4),
+            filter.topAnchor.constraint(equalTo: cover.bottomAnchor, constant: 8),
+            filter.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            filter.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            knownButton.topAnchor.constraint(equalTo: filter.bottomAnchor, constant: 6),
+            knownButton.leadingAnchor.constraint(equalTo: filter.leadingAnchor),
+            status.topAnchor.constraint(equalTo: knownButton.bottomAnchor, constant: 6),
             status.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
             scroll.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -197,9 +250,76 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
         if new != lines {
             lines = new
             currentRow = nil
-            table.reloadData()
+            refilter()
+            findNewWords()
         }
         refreshLabels()
+    }
+
+    // MARK: - Known words
+
+    /// Looks again for the unknown words, after the lines or the known words changed.
+    func findNewWords() {
+        annotation += 1
+        let current = annotation
+        annotate?(lines) { [weak self] found in
+            guard let self = self, current == self.annotation else { return }
+            self.hasKnownWords = found != nil
+            self.newWords = found ?? [:]
+            self.refilter()
+            self.refreshLabels()
+        }
+    }
+
+    private func refilter() {
+        let wanted = hasKnownWords ? filter.selectedSegment : 0
+        visible = lines.indices.filter { i in
+            let count = newWords[lines[i].start]?.count ?? 0
+            return wanted == 0 || (wanted == 1 && count > 0) || (wanted == 2 && count == 1)
+        }
+        table.reloadData()
+        highlight()
+    }
+
+    func select(filter index: Int) {
+        filter.selectedSegment = index
+        filterChanged()
+    }
+
+    @objc private func filterChanged() {
+        if filter.selectedSegment > 0 && !hasKnownWords { onMessage?("Import your decks with Known Words… first") }
+        refilter()
+        refreshLabels()
+    }
+
+    @objc private func knownPressed() { onKnownWords?() }
+
+    private func highlight() {
+        if let current = currentRow, let row = visible.firstIndex(of: current) {
+            table.selectRowIndexes([row], byExtendingSelection: false)
+        } else {
+            table.deselectAll(nil)
+        }
+    }
+
+    func showModes(pausing: Bool, listening: Bool) {
+        _ = view
+        pauseBox.state = pausing ? .on : .off
+        listenBox.state = listening ? .on : .off
+    }
+
+    /// While listening, the lines are not written out, except the one being peeked at.
+    func hideText(_ hidden: Bool, except start: Int64?) {
+        guard hidden != textHidden || start != shownLine else { return }
+        textHidden = hidden
+        shownLine = start
+        cardsChanged()
+    }
+
+    @objc private func pauseChanged() { onTogglePause?() }
+    @objc private func listenChanged() {
+        listenBox.state = listenBox.state == .on ? .off : .on        // set again once it happens
+        onToggleListening?()
     }
 
     func showJobStatus(_ text: String, otherVideo: String? = nil) {
@@ -220,37 +340,35 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
 
     /// Highlights the line being spoken, scrolling to it unless the user is reading elsewhere.
     func playbackMoved(to time: Int64) {
-        let row = lines.lastIndex { $0.start <= time + 100 }
-        guard row != currentRow else { return }
-        currentRow = row
-        guard let current = row else { return table.deselectAll(nil) }
-        table.selectRowIndexes([current], byExtendingSelection: false)
+        let current = lines.lastIndex { $0.start <= time + 100 }
+        guard current != currentRow else { return }
+        currentRow = current
+        highlight()
+        guard let line = current, let row = visible.firstIndex(of: line) else { return }
         if follow.state == .on && Date().timeIntervalSince(userScrolled) > 4 {
             // Keep a couple of lines visible below the current one.
-            table.scrollRowToVisible(min(current + 3, lines.count - 1))
-            table.scrollRowToVisible(max(current - 2, 0))
-            table.scrollRowToVisible(current)
+            table.scrollRowToVisible(min(row + 3, visible.count - 1))
+            table.scrollRowToVisible(max(row - 2, 0))
+            table.scrollRowToVisible(row)
         }
     }
 
     @objc private func scrolledByUser() { userScrolled = Date() }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { lines.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { visible.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: LineCell.identifier, owner: self) as? LineCell ?? LineCell()
-        let line = lines[row]
+        let line = lines[visible[row]]
         let id = video.map { CardStore.id(video: $0, start: line.start) } ?? ""
-        cell.show(line, saved: store.card(id))
+        cell.show(line, saved: store.card(id), hidden: textHidden && line.start != shownLine,
+                  new: newWords[line.start] ?? [])
         cell.onJump = { [weak self] in self?.onSeek?(line.start) }
         cell.onLookUp = { [weak self] in self?.onLookUp?(line.text) }
-        cell.onCard = { [weak self] in
-            guard let self = self else { return }
-            if self.store.card(id)?.isInAnki == true {
-                self.onMessage?("Already in Anki. Delete it there if you no longer want it.")
-            } else if self.store.contains(id) {
-                self.store.remove(id)
-                self.cardsChanged()
+        cell.onCard = { [weak self, weak cell] in
+            guard let self = self, let cell = cell else { return }
+            if self.store.contains(id) {
+                self.edit(line, from: cell)
             } else {
                 self.addCard(line)
             }
@@ -260,10 +378,10 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
 
     @objc private func rowClicked() {
         let row = table.clickedRow
-        guard lines.indices.contains(row) else { return }
+        guard visible.indices.contains(row) else { return }
         userScrolled = Date()          // keep the list where it is
         currentRow = nil
-        onSeek?(lines[row].start)
+        onSeek?(lines[visible[row]].start)
     }
 
     // MARK: - Cards
@@ -303,9 +421,93 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
         }
     }
 
+    // MARK: - Correcting cards
+
+    private(set) var editor: CardEditorViewController?
+    private var popover: NSPopover?
+    var onPlayClip: ((Int64, Int64) -> Void)?
+    var onCorrectLine: ((Cue, String) -> Void)?
+
+    /// Opens the editor for the line's card beside `anchor`.
+    func edit(_ line: Cue, from anchor: NSView) {
+        guard let video = video, let card = store.card(CardStore.id(video: video, start: line.start)) else { return }
+        closeEditor()
+        let editor = CardEditorViewController(card: card)
+        let popover = NSPopover()
+        popover.contentViewController = editor
+        popover.behavior = .semitransient
+        editor.onPlay = { [weak self] in self?.onPlayClip?($0, $1) }
+        editor.onCancel = { [weak self] in self?.closeEditor() }
+        editor.onRemove = { [weak self] in
+            self?.closeEditor()
+            self?.store.remove(card.id)
+            self?.cardsChanged()
+        }
+        editor.onSave = { [weak self] text, from, to in
+            guard let self = self else { return }
+            self.closeEditor()
+            if card.isInAnki { self.confirmAnkiChange { self.save(card, line, video, text, from, to) } }
+            else { self.save(card, line, video, text, from, to) }
+        }
+        self.editor = editor
+        self.popover = popover
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minX)
+    }
+
+    func closeEditor() {
+        popover?.close()
+        popover = nil
+        editor = nil
+    }
+
+    private func confirmAnkiChange(_ change: @escaping () -> Void) {
+        guard let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Change this card in Anki?"
+        alert.informativeText = "Its audio and picture, and the text fields if you edited the sentence, are "
+            + "overwritten. The review history is kept."
+        alert.addButton(withTitle: "Change It")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { change() } }
+    }
+
+    private func save(_ card: AnkiCard, _ line: Cue, _ video: URL, _ text: String, _ from: Int64, _ to: Int64) {
+        onMessage?("Saving the card…")
+        store.update(card.id, text: text, from: from, to: to, video: video, audioTrack: audioTrackIndex(),
+                     cover: CoverAreas.area(for: video)) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .failure(let error):
+                self.onMessage?(error.localizedDescription)
+            case .success(let saved):
+                if saved.textChanged { self.onCorrectLine?(line, text) }
+                let finish = {
+                    if saved.card.isInAnki { self.writeToAnki(card.id, textChanged: saved.textChanged) }
+                    else { self.onMessage?("Card corrected") }
+                    self.cardsChanged()
+                }
+                if saved.textChanged { self.store.translateCard(card.id) { _ in finish() } }
+                else { finish() }
+            }
+        }
+    }
+
+    private func writeToAnki(_ id: String, textChanged: Bool) {
+        guard let card = store.card(id) else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try AnkiConnect().update(card, textChanged: textChanged, mediaFolder: CardStore.folder) }
+            DispatchQueue.main.async {
+                switch result {
+                case .success: self.onMessage?("Card changed in Anki")
+                case .failure(let error): self.showNotice(error.localizedDescription)
+                }
+            }
+        }
+    }
+
     private func cardsChanged() {
         table.reloadData()
-        if let row = currentRow { table.selectRowIndexes([row], byExtendingSelection: false) }
+        highlight()
         refreshLabels()
     }
 
@@ -327,6 +529,10 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
             status.stringValue = "\(jobStatus) New lines appear as they are found."
         } else if lines.isEmpty {
             status.stringValue = "No subtitle lines yet. Choose subtitles, or make them, in the Words tab."
+        } else if filter.selectedSegment > 0 && !hasKnownWords {
+            status.stringValue = "To filter by new words, import your decks with Known Words…"
+        } else if filter.selectedSegment > 0 {
+            status.stringValue = "\(visible.count) of \(lines.count) lines. New words are orange."
         } else {
             status.stringValue = "Click a line to play it. 📖 looks up its words. ＋ or C makes an Anki card."
         }

@@ -126,6 +126,7 @@ final class SubtitleQueue {
         switch item.method {
         case .picture:
             guard let area = item.area else { return fail(item, "Draw the box around the subtitles first.") }
+            BurnedAreas.set(area, for: item.video)
             job = BurnedSubtitleExtractor(area: area, duration: item.duration)
         case .audio:
             job = Transcriber(audioTrack: item.audioTrack)

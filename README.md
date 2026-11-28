@@ -14,7 +14,10 @@ the screenshot, the audio, pinyin, word meanings and an English translation.
   (OCR), or the **audio** itself (speech recognition). Both run on your Mac, in the background.
 - **Batch mode**: drop a whole season and make all its subtitle files in one go.
 - **Clickable lines**: jump back to any moment, look up its words, or list every word in the show.
-- **Anki cards** sent straight into Anki.
+- **Anki cards** sent straight into Anki, and correctable before or after.
+- **Study line by line**: replay, pause after each line, hide the subtitles to test your
+  listening, and carry on where you stopped.
+- **Knows what you know**: import words from your Anki decks and find lines with one new word.
 
 ## Requirements
 
@@ -108,6 +111,52 @@ rarest.
 
 ![Every word in the subtitles](docs/images/words.jpg)
 
+## Study line by line
+
+| Key | Action |
+|---|---|
+| `R` | Replay the current line |
+| `,` `.` | Previous / next line |
+| `P` | Pause after each line (Space carries on) |
+| `L` | Listening mode: hide the subtitles |
+| `V` | While listening, peek at the current line |
+| `N` | Next episode: the following video in the folder |
+| `0` | Start from the beginning |
+
+**Listening mode** hides subtitle tracks, covers burned-in subtitles with a bar, and blanks the
+text in the Lines tab. The bar goes where this video's subtitles were read from; if that is not
+known, you are asked to draw the box.
+
+![Listening mode with the subtitles covered](docs/images/listening.jpg)
+
+A video reopens where you left it, unless you were near the start or the end. When one ends,
+press `N` for the next.
+
+## Known words
+
+Choose **Known Words…** in the Lines tab (or the Cards menu) with Anki open. The window shows how
+far you have studied each deck. Select decks, choose which cards count, and click **Import**:
+
+| Count | Words come from |
+|---|---|
+| Studied cards | Notes with a card that is no longer new |
+| Mature cards | Notes with a card at an interval of three weeks or more |
+| Every card | The whole deck, for material you already know |
+
+![Importing known words deck by deck](docs/images/known.jpg)
+
+Imports add up, and importing a deck again replaces its earlier import. **Remove Import** takes a
+deck out; **Update All** reads them again (this also happens at launch, about once a day, if
+Anki is open). Anki is only read, and the words are kept for when it is closed. For each note type
+the app reads one field: `Hanzi`, `Simplified`, `Traditional`, `Chinese`, `Expression`,
+`Sentence`, `Word`, `Front` or `Text`, else the first containing Chinese.
+
+In the **Lines** tab, new words are orange, and you can list only lines with **new words** or with
+exactly **1 new word**. In the **Words** tab, known words are dimmed and **New first** sorts the
+others to the top. Names are not counted as new.
+
+![New words highlighted in the subtitle lines](docs/images/newwords.jpg)
+
 ## Connect to Anki
 
 1. Install and open [Anki](https://apps.ankiweb.net).
@@ -134,6 +183,17 @@ Each line becomes one note with two cards: **reading** (screenshot and sentence 
 <sub>The English sentence in this picture is a sample. In the app it comes from Apple's translator.</sub>
 
 Characters are coloured by tone. Sending a line again does not duplicate it.
+
+### Correct a card
+
+Click the tick beside a line (or the paper plane, once sent) to fix its text, move the start or
+end of its audio in steps of 0.1 s, and listen to the result.
+
+<img src="docs/images/editor.jpg" alt="Correcting a card" width="420">
+
+The audio, picture, pinyin, word table and translation are made again as needed. For a card
+already in Anki you are asked first; only the affected fields are written and its review history
+is kept. A text correction is also saved to subtitle files this app made, never to your own.
 
 ### Translation
 
@@ -187,6 +247,7 @@ pictures**, so that its front does not show the answer.
 | ⌘E | Definitions in English / Chinese |
 | `C` | Make an Anki card from the current line |
 | ⌘⇧E | Send cards to Anki |
+| `R` `,` `.` `P` `L` `V` `N` `0` | [Study line by line](#study-line-by-line) |
 
 ## How the code is organised
 
@@ -196,6 +257,7 @@ pictures**, so that its front does not show the answer.
 | `Sources/Player` | libVLC wrapper, video view, subtitle box | Playback |
 | `Sources/Dictionary` | Search, pinyin, word splitting, definitions | Dictionaries |
 | `Sources/Subtitles` | Parsing, OCR, speech recognition, the job queue and batch window, word and line lists | `BurnedSubtitleExtractor.swift`, `Transcriber.swift` |
+| `Sources/Study` | Line controls, listening mode, resume, card editor, known words | `StudyController.swift`, `KnownWords.swift` |
 | `Sources/Anki` | Note type, AnkiConnect, `.apkg`, saved cards, translation | `AnkiNoteType.swift` for card design |
 | `tools`, `fetch-deps.sh`, `build.sh` | Downloads, data conversion, app packaging | Versions of VLC and models |
 
@@ -208,6 +270,8 @@ It is plain Swift compiled by `build.sh`, with no Xcode project and no Swift pac
 ## Limits
 
 - No playlist; one video plays at a time. The batch list is not kept after quitting.
+- A word counts as known if it appears in an imported note. Word splitting and OCR mistakes can
+  make a line seem to have new words.
 - OCR can misread white text on bright backgrounds. Speech recognition often gets names wrong.
 - Pronunciation follows the word a character is in. For words with several readings, one usual
   reading is assumed.

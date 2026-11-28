@@ -44,7 +44,8 @@ private final class WordCell: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show(_ word: VocabularyWord) {
+    func show(_ word: VocabularyWord, known: Bool) {
+        alphaValue = known ? 0.45 : 1
         let text = NSMutableAttributedString(string: word.simplified, attributes: [
             .font: NSFont.systemFont(ofSize: 17, weight: .medium), .foregroundColor: NSColor.labelColor,
         ])
@@ -74,7 +75,7 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
     private let progressBar = NSProgressIndicator()
     private let progressLabel = NSTextField(wrappingLabelWithString: "")
     private let progressRow = NSStackView()
-    private let sortControl = NSSegmentedControl(labels: ["Most used", "In order", "Rarest"],
+    private let sortControl = NSSegmentedControl(labels: ["Most used", "In order", "Rarest", "New first"],
                                                  trackingMode: .selectOne, target: nil, action: nil)
     private let status = NSTextField(wrappingLabelWithString: "")
     private let table = NSTableView()
@@ -87,6 +88,8 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
     private var userChose = false          // stops automatic selection from overriding the user
     private var generation = 0
     private let queue: SubtitleQueue
+    /// Words already studied (simplified forms).
+    var knownWords: () -> Set<String> = { [] }
     private let onOpenPopup = NSPopUpButton()
     private var sourceLines: [Cue] = []       // lines of the selected subtitles
 
@@ -407,6 +410,22 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
         }
     }
 
+    // MARK: - Corrections
+
+    /// Replaces a line's text. The change is saved if this app made the subtitle file; other
+    /// files are left as they are, and the correction lasts until the list is read again.
+    func correct(_ line: Cue, to text: String) {
+        let replaced = sourceLines.map { $0 == line ? Cue(start: $0.start, end: $0.end, text: text) : $0 }
+        guard replaced != sourceLines else { return }
+        if case .file(let url)? = selected,
+           [SubtitleFiles.pictureTag, SubtitleFiles.audioTag].contains(where: { url.lastPathComponent.contains("." + $0) }),
+           (try? Data(SubtitleFile.subRip(replaced).utf8).write(to: url, options: .atomic)) != nil {
+            select(.file(url))              // lists the words again too
+        } else {
+            setSourceLines(replaced)
+        }
+    }
+
     // MARK: - Word list
 
     private func showWords(_ new: [VocabularyWord]) {
@@ -418,11 +437,19 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
         switch sortControl.selectedSegment {
         case 0: words = unsorted.sorted { ($0.count, $1.firstTime) > ($1.count, $0.firstTime) }
         case 2: words = unsorted.sorted { ($0.commonness, $0.firstTime) < ($1.commonness, $1.firstTime) }
+        case 3:
+            let known = knownWords()
+            words = unsorted.sorted {
+                let a = known.contains($0.simplified), b = known.contains($1.simplified)
+                return a != b ? b : ($0.count, $1.firstTime) > ($1.count, $0.firstTime)
+            }
         default: words = unsorted
         }
         table.reloadData()
         if !words.isEmpty { table.scrollRowToVisible(0) }
     }
+
+    func knownWordsChanged() { sortChanged() }
 
     @objc private func preferencesChanged() {
         if let selected = selected { select(selected) }
@@ -433,7 +460,7 @@ final class SubtitleWordsViewController: NSViewController, NSTableViewDataSource
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: WordCell.identifier, owner: self) as? WordCell ?? WordCell()
         let word = words[row]
-        cell.show(word)
+        cell.show(word, known: knownWords().contains(word.simplified))
         cell.onJump = { [weak self] in self?.onSeek?(word.firstTime) }
         return cell
     }

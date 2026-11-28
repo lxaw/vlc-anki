@@ -109,6 +109,8 @@ final class VLCPlayer {
     }
 
     func pause() { libvlc_media_player_set_pause(player, 1) }
+    /// Jumps to a time once the video just opened starts playing.
+    func startAt(_ milliseconds: Int64) { pendingSeek = milliseconds }
     func resume() { if state == libvlc_Paused { libvlc_media_player_set_pause(player, 0) } }
 
     private func restart() {

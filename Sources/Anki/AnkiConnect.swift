@@ -23,25 +23,35 @@ struct AnkiConnect {
         var failures: [String] = []            // messages
     }
 
-    func request(_ action: String, _ params: [String: Any] = [:]) throws -> Any {
-        var request = URLRequest(url: url, timeoutInterval: 30)
+    func request(_ action: String, _ params: [String: Any] = [:], timeout: TimeInterval = 30) throws -> Any {
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "action": action, "version": 6, "params": params,
         ])
-        let finished = DispatchSemaphore(value: 0)
-        var body: Data?
-        URLSession.shared.dataTask(with: request) { data, _, _ in
-            body = data
-            finished.signal()
-        }.resume()
-        finished.wait()
-        guard let data = body,
-              let reply = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw Failure("Anki could not be reached. Open Anki (with the AnkiConnect add-on) and try again.")
+        var (data, problem) = send(request)
+        // Anki may close a connection that is being reused. Reading again is harmless; writing
+        // twice might not be, so only reads are retried.
+        let reads = ["version", "modelNames", "modelFieldNames", "deckNames", "findNotes", "notesInfo", "multi"]
+        if data == nil && reads.contains(action) { (data, problem) = send(request) }
+        guard let received = data,
+              let reply = try JSONSerialization.jsonObject(with: received) as? [String: Any] else {
+            let detail = problem.map { " (\(action): \($0.localizedDescription))" } ?? ""
+            throw Failure("Anki could not be reached. Open Anki (with the AnkiConnect add-on) and try again." + detail)
         }
         if let error = reply["error"] as? String { throw Failure("Anki: \(error)") }
         return reply["result"] ?? NSNull()
+    }
+
+    private func send(_ request: URLRequest) -> (Data?, Error?) {
+        let finished = DispatchSemaphore(value: 0)
+        var result: (Data?, Error?) = (nil, nil)
+        URLSession.shared.dataTask(with: request) { data, _, error in
+            result = (error == nil ? data : nil, error)
+            finished.signal()
+        }.resume()
+        finished.wait()
+        return result
     }
 
     /// The note type cards will use, and whether it has to be created first.
@@ -106,6 +116,24 @@ struct AnkiConnect {
               (fields["English"]?["value"] as? String)?.isEmpty == true else { return false }
         _ = try request("updateNoteFields", ["note": ["id": note, "fields": ["English": AnkiPackage.escape(english)]]])
         return true
+    }
+
+    /// Writes a corrected card over its note, keeping the review history. Only the fields that
+    /// the correction affects are written.
+    func update(_ card: AnkiCard, textChanged: Bool, mediaFolder: URL) throws {
+        guard let note = card.noteID, note > 0 else {
+            throw Failure("This card was already in Anki before, so its note cannot be found from here.")
+        }
+        let found = try request("notesInfo", ["notes": [note]]) as? [[String: Any]]
+        guard found?.first?["fields"] != nil else { throw Failure("The note is no longer in Anki.") }
+        for name in [card.audio, card.image] {
+            _ = try request("storeMediaFile", ["filename": name, "path": mediaFolder.appendingPathComponent(name).path])
+        }
+        let all = Self.note(card, deck: "", type: "")["fields"] as? [String: String] ?? [:]
+        var wanted = ["Audio", "Image"]
+        if textChanged { wanted += ["Hanzi", "Hanzi Colored", "Pinyin", "Extra Info", "English"] }
+        let fields = all.filter { wanted.contains($0.key) }
+        _ = try request("updateNoteFields", ["note": ["id": note, "fields": fields]])
     }
 
     func send(_ cards: [AnkiCard], mediaFolder: URL, deck: String) throws -> Outcome {

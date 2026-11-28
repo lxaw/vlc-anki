@@ -50,13 +50,13 @@ final class VideoOverlayView: NSView {
         if event.clickCount == 2 { onDoubleClick?() }
     }
 
-    func flash(_ text: String) {
+    func flash(_ text: String, seconds: Double = 1.5) {
         hideMessage?.cancel()
         message.stringValue = text
         message.isHidden = false
         let work = DispatchWorkItem { [weak self] in self?.message.isHidden = true }
         hideMessage = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     private func droppedFiles(_ info: NSDraggingInfo) -> [URL] {
@@ -74,6 +74,31 @@ final class VideoOverlayView: NSView {
         onDrop?(urls)
         return true
     }
+}
+
+/// An opaque bar over burned-in subtitles. Clicks pass through to the video.
+final class CoverBar: NSView {
+    private let hint = NSTextField(labelWithString: "Hidden: V peeks, L shows")
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor(white: 0.08, alpha: 1).cgColor
+        layer?.cornerRadius = 6
+        hint.font = .systemFont(ofSize: 12)
+        hint.textColor = NSColor(white: 1, alpha: 0.45)
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(hint)
+        NSLayoutConstraint.activate([
+            hint.centerXAnchor.constraint(equalTo: centerXAnchor),
+            hint.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// The left-hand side: video with a control bar underneath.
@@ -100,6 +125,14 @@ final class PlayerViewController: NSViewController {
     var onFileOpened: ((URL) -> Void)?
     var onSeveralVideos: (([URL]) -> Void)?
     var onTick: ((Int64) -> Void)?
+    var onEnded: (() -> Void)?
+    private var hasEnded = false
+    private var hiddenTrack: Int32?
+    private let cover = CoverBar()
+    /// Part of the picture to hide, as fractions from its top left.
+    var coveredArea: CGRect? { didSet { placeCover() } }
+    /// Keeps VLC from drawing subtitle tracks; the chosen one returns afterwards.
+    var hidesSubtitles = false { didSet { applySubtitleHiding() } }
     var onSubtitleAdded: ((URL) -> Void)?
 
     override func loadView() {
@@ -224,6 +257,7 @@ final class PlayerViewController: NSViewController {
                 return
             }
             overlay.placeholder.isHidden = true
+            hiddenTrack = nil
             onFileOpened?(video)
             // The last one added is shown, so the best goes last.
             if byHand { beside.reversed().filter { !isCopy($0) }.forEach { player.addSubtitle($0) } }
@@ -235,13 +269,39 @@ final class PlayerViewController: NSViewController {
     }
 
     func addSubtitle(_ url: URL) {
-        if player.addSubtitle(url) {
+        if player?.addSubtitle(url) == true {
             overlay.flash("Subtitles: \(url.lastPathComponent)")
         } else {
             overlay.flash("Open a video first")
         }
         // The words can be listed even without a video.
         onSubtitleAdded?(url)
+    }
+
+    // MARK: - Hiding subtitles
+
+    private func applySubtitleHiding() {
+        guard let player = player, player.currentURL != nil else { return }
+        if hidesSubtitles, player.subtitleTrack >= 0 {
+            hiddenTrack = player.subtitleTrack
+            player.subtitleTrack = -1
+        } else if !hidesSubtitles, let track = hiddenTrack {
+            player.subtitleTrack = track
+            hiddenTrack = nil
+        }
+    }
+
+    private func placeCover() {
+        guard let area = coveredArea, let size = player?.videoSize else {
+            cover.isHidden = true
+            return
+        }
+        if cover.superview == nil { overlay.addSubview(cover) }
+        let picture = SubtitleAreaView.pictureRect(video: size, in: overlay.bounds)
+        // The overlay measures from the bottom.
+        cover.frame = CGRect(x: picture.minX + area.minX * picture.width, y: picture.maxY - area.maxY * picture.height,
+                             width: area.width * picture.width, height: area.height * picture.height)
+        cover.isHidden = false
     }
 
     // MARK: - Caption
@@ -434,6 +494,11 @@ final class PlayerViewController: NSViewController {
         }
         keepDisplayAwake(player.isPlaying)
         if player.currentURL != nil { onTick?(player.time) }
+        let ended = player.state == libvlc_Ended
+        if ended && !hasEnded { onEnded?() }
+        hasEnded = ended
+        applySubtitleHiding()       // tracks can appear after playback starts
+        placeCover()                // follows window and picture size
     }
 
     private func keepDisplayAwake(_ awake: Bool) {
