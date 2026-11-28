@@ -4,7 +4,7 @@ A macOS video player for learning Mandarin, built on VLC's playback engine. Watc
 words beside it, get its subtitles as a clickable list, and turn any line into an Anki card with
 the screenshot, the audio, pinyin, word meanings and an English translation.
 
-![The player with the subtitle list](docs/images/lines.jpg)
+![The player with the focus strip above the video and the subtitle list beside it](docs/images/lines.jpg)
 
 ## What it does
 
@@ -206,6 +206,8 @@ Set the length of each **Watch** (minutes), of each **Rest** (seconds) and how m
 - After the last round the video pauses and the session ends.
 - The timer counts clock time, including while the video is paused for looking up words. Use
   **Pause** for a real interruption. Time asleep is not counted.
+
+![A rest between rounds, with its countdown](docs/images/rest.jpg)
 
 ## Connect to Anki
 
