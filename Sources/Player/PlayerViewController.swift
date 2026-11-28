@@ -25,6 +25,7 @@ final class VideoOverlayView: NSView {
             return s
         }()
         message.isHidden = true
+        message.lineBreakMode = .byTruncatingTail
 
         for v in [placeholder, message] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -36,6 +37,7 @@ final class VideoOverlayView: NSView {
             placeholder.centerYAnchor.constraint(equalTo: centerYAnchor),
             message.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 14),
             message.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            message.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
         ])
     }
 
@@ -115,6 +117,7 @@ final class PlayerViewController: NSViewController {
     private let seekSlider = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let volumeSlider = NSSlider(value: 100, minValue: 0, maxValue: 125, target: nil, action: nil)
     private let speedPopup = NSPopUpButton()
+    private let strip = NSStackView()       // above the video; empty takes no room
     private let timeLabel = NSTextField(labelWithString: "0:00")
     private let durationLabel = NSTextField(labelWithString: "0:00")
     private var timer: Timer?
@@ -182,12 +185,21 @@ final class PlayerViewController: NSViewController {
                                             muteButton, volumeSlider, fullScreen, dictionary])
         buttonRow.spacing = 12
 
-        for v in [videoView, overlay, seekRow, buttonRow] {
+        strip.orientation = .vertical
+        strip.spacing = 0
+        let emptyStrip = strip.heightAnchor.constraint(equalToConstant: 0)
+        emptyStrip.priority = .init(1)
+        emptyStrip.isActive = true
+
+        for v in [strip, videoView, overlay, seekRow, buttonRow] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
         NSLayoutConstraint.activate([
-            videoView.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            strip.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            strip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            videoView.topAnchor.constraint(equalTo: strip.bottomAnchor),
             videoView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             videoView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             videoView.bottomAnchor.constraint(equalTo: seekRow.topAnchor, constant: -8),
@@ -221,6 +233,13 @@ final class PlayerViewController: NSViewController {
         let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.refresh() }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    /// Puts a view across the top, above the video. Hiding it gives the room back.
+    func addStrip(_ view: NSView) {
+        _ = self.view
+        strip.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: strip.widthAnchor).isActive = true
     }
 
     // MARK: - Opening files

@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 // Dictionary and subtitle tests against the real data. Run with ./test.sh
@@ -257,6 +258,66 @@ check(KnownWords.query(deck: "d", level: .mature) == "deck:\"d\" prop:ivl>=21"
       && KnownWords.query(deck: "d", level: .all) == "deck:\"d\"", "import levels")
 check(KnownWords.suggestedDecks(["Default", "Languages::中文", "Languages::中文::Names", "Mandarin"])
       == ["Languages::中文", "Mandarin"], "suggested decks")
+
+// Timed watching.
+var box = Timebox(plan: .init(watch: 1200, rest: 20, rounds: 3), now: 100)
+check(box.advance(to: 1299) == nil && box.remaining(at: 1299) == 1, "still watching")
+check(box.advance(to: 1300) == .resting && box.round == 1 && box.remaining(at: 1300) == 20, "rest after a round")
+check(box.advance(to: 1320) == .watching && box.round == 2 && box.remaining(at: 1320) == 1200, "next round")
+box.pause(at: 1400)
+check(box.isPaused && box.advance(to: 9000) == nil && box.remaining(at: 9000) == 1120, "a paused timer stands still")
+box.resume(at: 9000)
+check(!box.isPaused && box.remaining(at: 9000) == 1120, "and carries on where it was")
+check(box.advance(to: 20000) == .resting && box.remaining(at: 20000) == 20, "a long delay does not swallow the rest")
+check(box.skipRest(at: 20005) == .watching && box.round == 3, "rest skipped")
+check(box.skipRest(at: 20006) == nil, "nothing to skip while watching")
+check(box.advance(to: 21205) == .finished && box.remaining(at: 21205) == 0, "no rest after the last round")
+check(box.advance(to: 99999) == nil, "finished stays finished")
+var single = Timebox(plan: .init(watch: 60, rest: 5, rounds: 1), now: 0)
+check(single.advance(to: 60) == .finished, "one round ends without a rest")
+let suite = "mp-focus-\(UUID().uuidString)", store2 = UserDefaults(suiteName: suite)!
+check(Timebox.Plan.saved(in: store2) == .init(watch: 1200, rest: 20, rounds: 3), "20 minutes, 20 seconds, 3 rounds")
+Timebox.Plan(watch: 25 * 60, rest: 90, rounds: 4).save(in: store2)
+check(Timebox.Plan.saved(in: store2) == .init(watch: 1500, rest: 90, rounds: 4), "plan remembered")
+Timebox.Plan(watch: 0, rest: 100_000, rounds: 0).save(in: store2)
+check(Timebox.Plan.saved(in: store2) == .init(watch: 60, rest: 1800, rounds: 1), "plan kept within limits")
+
+// Background sounds: audible, never clipping, and joining up when they repeat.
+for kind in BackgroundSound.Kind.allCases where kind != .ownAudio {
+    let began = Date()
+    let loop = kind.make()!
+    let took = Date().timeIntervalSince(began)
+    var peak: Float = 0, jump: Float = 0, energy = 0.0
+    for channel in [loop.left, loop.right] {
+        for i in 0..<channel.count {
+            peak = max(peak, abs(channel[i]))
+            energy += Double(channel[i] * channel[i])
+            if i > 0 { jump = max(jump, abs(channel[i] - channel[i - 1])) }
+        }
+        let seam = abs(channel[0] - channel[channel.count - 1])
+        check(seam <= jump, "\(kind) joins up: \(seam) against \(jump)")
+    }
+    let level = (energy / Double(loop.count * 2)).squareRoot()
+    check(peak < 0.96 && level > 0.05 && level < 0.15, "\(kind) loudness: peak \(peak), level \(level)")
+    let file = SoundSynth.wav(loop)
+    let decoded = try? AVAudioPlayer(data: file)
+    let length = Double(loop.count) / SoundSynth.sampleRate
+    check(length >= 30 && abs((decoded?.duration ?? 0) - length) < 0.01, "\(kind) is a playable file of \(length) s")
+    print(String(format: "%@: %.0f s made in %.2f s, peak %.2f, level %.3f", kind.rawValue, length, took, peak, level))
+    if let folder = ProcessInfo.processInfo.environment["MP_SOUND_SAMPLES"] {
+        try file.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(kind.rawValue).wav"))
+    }
+}
+let tracks = FileManager.default.temporaryDirectory.appendingPathComponent("mp-tracks-\(UUID().uuidString)")
+try FileManager.default.createDirectory(at: tracks, withIntermediateDirectories: true)
+for name in ["b10.mp3", "b2.m4a", "cover.jpg", "notes.txt"] {
+    FileManager.default.createFile(atPath: tracks.appendingPathComponent(name).path, contents: Data())
+}
+check(BackgroundSound.audioFiles(in: [tracks]).map(\.lastPathComponent) == ["b2.m4a", "b10.mp3"], "a folder of tracks")
+check(BackgroundSound.audioFiles(in: [tracks.appendingPathComponent("notes.txt")]).isEmpty, "only audio")
+try? FileManager.default.removeItem(at: tracks)
+check(BackgroundSound(defaults: store2).kind == .stream && BackgroundSound(defaults: store2).volume == 0.35, "sound defaults")
+store2.removePersistentDomain(forName: suite)
 
 print(String(format: "Slowest search: %.0f ms", slowest * 1000))
 print(failures == 0 ? "All dictionary tests passed." : "\(failures) test(s) failed.")

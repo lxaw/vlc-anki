@@ -12,12 +12,15 @@ the screenshot, the audio, pinyin, word meanings and an English translation.
 - **Offline dictionary** beside the video: Chinese–English and Chinese–Chinese.
 - **Subtitles from anywhere**: files, tracks inside the video, text **burned into the picture**
   (OCR), or the **audio** itself (speech recognition). Both run on your Mac, in the background.
-- **Batch mode**: drop a whole season and make all its subtitle files in one go.
+- **Playlist**: drop a whole season into the sidebar. The videos play one after another while
+  their subtitle files are made.
 - **Clickable lines**: jump back to any moment, look up its words, or list every word in the show.
 - **Anki cards** sent straight into Anki, and correctable before or after.
 - **Study line by line**: replay, pause after each line, hide the subtitles to test your
   listening, and carry on where you stopped.
 - **Knows what you know**: import words from your Anki decks and find lines with one new word.
+- **Focus mode**: water, rain, noise or a lo-fi beat in the background, and timed watching with
+  rests.
 
 ## Requirements
 
@@ -76,25 +79,39 @@ files are never replaced. If that folder cannot be written, they are kept in
 `~/Library/Application Support/MandarinPlayer/subtitles/` and still found. On an M2 Max, reading a 24-minute episode from the picture took about 3
 minutes, and transcribing the audio is faster.
 
-### Batch subtitles
+### Playlist
 
-Drag **several videos, or a folder**, onto the player, or choose **File → Batch Subtitles…**
-(⌘B) and drop them there. Playback is not interrupted.
+The **Playlist** tab beside the video (⌘K) holds videos to play one after another. Its label shows
+how many there are, and the playing one is marked.
+
+<img src="docs/images/playlist.jpg" width="300" alt="The Playlist tab">
+
+| Action | How |
+|---|---|
+| Add videos | Drop videos or folders on the tab, or press **Add Files…**. Dragging **several videos, or a folder**, onto the player adds them too |
+| Play | Double-click a video. With nothing open, the first one added starts |
+| Skip to the next | `N`. At the end of a video the next one starts by itself |
+| Reorder | Drag a row |
+| Remove | Select it and press Delete, or right-click. The same menu has **Clear Playlist** |
+
+The list is kept between launches. Files that have since been moved or deleted are left out. A
+folder contributes the videos directly inside it. Nothing starts by itself while a focus rest or
+the end of a session is covering the video.
+
+**Subtitles for the whole list.** Choose **The picture** or **The audio**. For the picture,
+**Set Box…** marks the subtitles on one video; the same box is used for all of them, so add
+together videos whose subtitles sit in the same place. Added videos then get their subtitles one
+at a time, while you watch (without a box, they wait until it is drawn). Untick **Make subtitles
+as videos are added** to start them yourself with **Start**. Videos that already have subtitles of
+that kind are skipped, **Stop All** stops the work, and finished files are kept. Subtitles asked
+for in the Words tab go first. For audio, the track labelled Mandarin (or Chinese) is used.
+
+**Making cards later:** saved subtitles load at once into the **Lines** tab whenever a video is
+played, so ＋ and `C` work immediately without reading or transcribing it again.
+
+**File → Batch Subtitles…** (⌘B) shows the same list in a separate window.
 
 ![The batch window](docs/images/batch.jpg)
-
-1. Choose **The picture** or **The audio**. For the picture, **Set Box…** marks the subtitles on one
-   video; the same box is used for all of them, so batch together videos whose subtitles sit in
-   the same place.
-2. Click **Start**. Videos are done one at a time. Those that already have subtitles of that kind
-   are skipped. **Stop All** stops the batch; finished files are kept.
-
-A folder contributes the videos directly inside it. For audio, the track labelled Mandarin (or
-Chinese) is used.
-
-**Making cards later:** double-click a finished video in this window, or open it as usual at any
-time. Its saved subtitles load at once into the **Lines** tab, so ＋ and `C` work immediately
-without reading or transcribing it again.
 
 ### Lines and words
 
@@ -105,6 +122,10 @@ The **Lines** tab lists each line with its time and follows playback.
 | Go back to that part and play it | Click the line |
 | Look up the words in it | Book button |
 | Make an Anki card | ＋, or press `C` while watching |
+| Find your place after scrolling | **Current**, beside **Clear** |
+
+**Current** moves the list to the line the video is at, without pausing or jumping the video. With
+**Follow the video** ticked, the list then keeps following.
 
 The **Words** tab lists every word in the subtitles, sorted by most used, order of appearance or
 rarest.
@@ -120,7 +141,7 @@ rarest.
 | `P` | Pause after each line (Space carries on) |
 | `L` | Listening mode: hide the subtitles |
 | `V` | While listening, peek at the current line |
-| `N` | Next episode: the following video in the folder |
+| `N` | Next video: in the [playlist](#playlist), else the following one in the folder |
 | `0` | Start from the beginning |
 
 **Listening mode** hides subtitle tracks, covers burned-in subtitles with a bar, and blanks the
@@ -129,8 +150,8 @@ known, you are asked to draw the box.
 
 ![Listening mode with the subtitles covered](docs/images/listening.jpg)
 
-A video reopens where you left it, unless you were near the start or the end. When one ends,
-press `N` for the next.
+A video reopens where you left it, unless you were near the start or the end. When one that is
+not in the playlist ends, press `N` for the next in its folder.
 
 ## Known words
 
@@ -156,6 +177,35 @@ exactly **1 new word**. In the **Words** tab, known words are dimmed and **New f
 others to the top. Names are not counted as new.
 
 ![New words highlighted in the subtitle lines](docs/images/newwords.jpg)
+
+## Focus mode
+
+The strip above the video holds the focus settings. `T` hides or shows it.
+
+![The focus strip](docs/images/focus.jpg)
+
+### Background sound
+
+Choose **Flowing water**, **Rain**, **Brown noise** or a **Lo-fi beat**, and set its volume with
+the slider beside it. `B` turns the last choice on and off. The video's volume and mute do not
+affect it, and it is never recorded into card audio.
+
+These sounds are generated by the app, as short loops of under a minute, so nothing has to be
+downloaded or licensed. For real recordings or your own lo-fi tracks, pick **Choose Audio…** from
+the same menu and select files or a folder (MP3, M4A, WAV, AIFF, FLAC and others). They play in
+turn and start over.
+
+### Timed watching
+
+Set the length of each **Watch** (minutes), of each **Rest** (seconds) and how many times to
+**Repeat**, then press **Start**. The defaults are 20 minutes, 20 seconds and 3 times.
+
+- The round and the time left show in the strip.
+- At each rest the video pauses and is covered, a chime sounds and a countdown runs. Another chime
+  brings you back, and the video resumes if it was playing. **Return** skips a rest.
+- After the last round the video pauses and the session ends.
+- The timer counts clock time, including while the video is paused for looking up words. Use
+  **Pause** for a real interruption. Time asleep is not counted.
 
 ## Connect to Anki
 
@@ -241,13 +291,15 @@ pictures**, so that its front does not show the answer.
 | `F` or double-click | Full screen |
 | ⌘F or `/` | Search the dictionary |
 | Esc (in an empty search box), or click the video | Return to the player keys |
-| ⌘B | Batch subtitles |
+| ⌘K / ⌘B | [Playlist](#playlist): sidebar tab / separate window |
 | ⌘D | Show / hide the sidebar |
 | ⌘L / ⌘J | Words / Lines tab |
 | ⌘E | Definitions in English / Chinese |
 | `C` | Make an Anki card from the current line |
 | ⌘⇧E | Send cards to Anki |
 | `R` `,` `.` `P` `L` `V` `N` `0` | [Study line by line](#study-line-by-line) |
+| `B` | [Background sound](#focus-mode) on / off |
+| `T` | Show / hide the focus strip |
 
 ## How the code is organised
 
@@ -256,20 +308,21 @@ pictures**, so that its front does not show the answer.
 | `Sources/App` | Window, menus, preferences | Shortcuts and layout |
 | `Sources/Player` | libVLC wrapper, video view, subtitle box | Playback |
 | `Sources/Dictionary` | Search, pinyin, word splitting, definitions | Dictionaries |
-| `Sources/Subtitles` | Parsing, OCR, speech recognition, the job queue and batch window, word and line lists | `BurnedSubtitleExtractor.swift`, `Transcriber.swift` |
+| `Sources/Subtitles` | Parsing, OCR, speech recognition, the job queue, the playlist and batch window, word and line lists | `BurnedSubtitleExtractor.swift`, `Transcriber.swift` |
 | `Sources/Study` | Line controls, listening mode, resume, card editor, known words | `StudyController.swift`, `KnownWords.swift` |
+| `Sources/Focus` | Background sounds, timed watching, the focus strip | `SoundSynth.swift`, `Timebox.swift` |
 | `Sources/Anki` | Note type, AnkiConnect, `.apkg`, saved cards, translation | `AnkiNoteType.swift` for card design |
 | `tools`, `fetch-deps.sh`, `build.sh` | Downloads, data conversion, app packaging | Versions of VLC and models |
 
 It is plain Swift compiled by `build.sh`, with no Xcode project and no Swift package dependencies.
 
 ```sh
-./test.sh      # dictionary, subtitle and card-text tests
+./test.sh      # dictionary, subtitle, card-text, timer and sound tests
 ```
 
 ## Limits
 
-- No playlist; one video plays at a time. The batch list is not kept after quitting.
+- One video plays at a time. The playlist plays in order, with no shuffle or repeat.
 - A word counts as known if it appears in an imported note. Word splitting and OCR mistakes can
   make a line seem to have new words.
 - OCR can misread white text on bright backgrounds. Speech recognition often gets names wrong.

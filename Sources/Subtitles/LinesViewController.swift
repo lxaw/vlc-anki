@@ -111,6 +111,8 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
     private var sendButton: NSButton!
     private var isSending = false
     private var clearButton: NSButton!
+    private var currentButton: NSButton!
+    private var playbackTime: Int64 = 0
 
     private(set) var lines: [Cue] = []
     private(set) var currentRow: Int?           // index in `lines` of the line being spoken
@@ -192,7 +194,11 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
 
         sendButton = NSButton(title: "Send to Anki…", target: self, action: #selector(sendPressed))
         clearButton = NSButton(title: "Clear", target: self, action: #selector(clearPressed))
-        for button in [sendButton!, clearButton!] {
+        currentButton = NSButton(title: "Current", target: self, action: #selector(showCurrentLine))
+        currentButton.image = NSImage(systemSymbolName: "scope", accessibilityDescription: "Current line")
+        currentButton.imagePosition = .imageLeading
+        currentButton.toolTip = "Go to the line the video is at. Playback carries on."
+        for button in [sendButton!, clearButton!, currentButton!] {
             button.bezelStyle = .rounded
             button.controlSize = .small
             button.refusesFirstResponder = true
@@ -203,7 +209,12 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
         cardCount.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let bottom = NSStackView(views: [cardCount, spacer, clearButton, sendButton])
+        let buttons = NSStackView(views: [spacer, currentButton, clearButton, sendButton])
+        buttons.spacing = 6
+        let bottom = NSStackView(views: [cardCount, buttons])
+        bottom.orientation = .vertical
+        bottom.alignment = .leading
+        bottom.spacing = 4
 
         for v in [follow, pauseBox, listenBox, cover, filter, knownButton!, status, scroll, bottom] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -235,6 +246,7 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
             bottom.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
             bottom.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
             bottom.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+            buttons.widthAnchor.constraint(equalTo: bottom.widthAnchor),
         ])
         view = root
         refreshLabels()
@@ -340,7 +352,8 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
 
     /// Highlights the line being spoken, scrolling to it unless the user is reading elsewhere.
     func playbackMoved(to time: Int64) {
-        let current = lines.lastIndex { $0.start <= time + 100 }
+        playbackTime = time
+        let current = line(spokenBy: time)
         guard current != currentRow else { return }
         currentRow = current
         highlight()
@@ -351,6 +364,40 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
             table.scrollRowToVisible(max(row - 2, 0))
             table.scrollRowToVisible(row)
         }
+    }
+
+    private func line(spokenBy time: Int64) -> Int? {
+        lines.lastIndex { $0.start <= time + 100 }
+    }
+
+    /// Brings the list to the line the video is at, leaving playback alone, and lets the list
+    /// follow again straight away.
+    @objc func showCurrentLine() {
+        userScrolled = .distantPast
+        currentRow = line(spokenBy: playbackTime)
+        highlight()
+        // That line if it is listed; otherwise the listed one before it, or else the first.
+        guard let row = visible.lastIndex(where: { $0 <= currentRow ?? 0 }) ?? visible.indices.first else {
+            onMessage?("No lines match this filter")
+            return
+        }
+        if let current = currentRow, visible[row] != current {
+            onMessage?("Filtered out: showing the nearest line")
+        }
+        centre(row)
+        // Rows find their true heights once on screen, so settle the position again.
+        DispatchQueue.main.async { [weak self] in self?.centre(row) }
+    }
+
+    private func centre(_ row: Int) {
+        guard row < table.numberOfRows, let height = table.enclosingScrollView?.contentView.bounds.height
+        else { return }
+        table.scrollRowToVisible(row)
+        table.layoutSubtreeIfNeeded()
+        var area = table.rect(ofRow: row)
+        area.origin.y = area.midY - height / 2
+        area.size.height = height
+        table.scrollToVisible(area)
     }
 
     @objc private func scrolledByUser() { userScrolled = Date() }
@@ -521,6 +568,7 @@ final class LinesViewController: NSViewController, NSTableViewDataSource, NSTabl
         cardCount.stringValue = "\(count) card\(count == 1 ? "" : "s"), \(waiting) to send"
         sendButton.isEnabled = waiting > 0 && !isSending
         clearButton.isEnabled = count > 0
+        currentButton.isEnabled = !lines.isEmpty
         if !notice.isEmpty {
             status.stringValue = notice
         } else if !jobStatus.isEmpty, let other = jobName {

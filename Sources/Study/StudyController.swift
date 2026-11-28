@@ -94,10 +94,15 @@ final class StudyController {
         DispatchQueue.main.asyncAfter(deadline: .now() + Double(to - from) / 1000 / rate + 0.15, execute: stop)
     }
 
-    func play(from time: Int64) {
-        guard let vlc = player.player, vlc.currentURL != nil else { return }
+    /// Forgets a clip being played, for when something else pauses the video.
+    func cancelClip() {
         clipStop?.cancel()
         clipStop = nil
+    }
+
+    func play(from time: Int64) {
+        guard let vlc = player.player, vlc.currentURL != nil else { return }
+        cancelClip()
         playFrom = max(0, time)
         lastTime = playFrom
         pausedAfter = nil

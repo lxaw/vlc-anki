@@ -8,7 +8,8 @@ final class VLCPlayer {
     }
 
     private let instance: OpaquePointer
-    private let player: OpaquePointer
+    private var player: OpaquePointer           // a new one for each video; see `open`
+    private let drawable: NSView
     private(set) var currentURL: URL?
     private var pendingSeek: Int64?
     private var appliedSettings = false
@@ -35,14 +36,30 @@ final class VLCPlayer {
 
         var pointers: [UnsafePointer<CChar>?] = argv
         guard let instance = libvlc_new(Int32(pointers.count), &pointers),
-              let player = libvlc_media_player_new(instance) else { return nil }
+              let player = Self.makePlayer(instance, drawable) else { return nil }
         self.instance = instance
         self.player = player
+        self.drawable = drawable
+    }
 
+    private static func makePlayer(_ instance: OpaquePointer, _ drawable: NSView) -> OpaquePointer? {
+        guard let player = libvlc_media_player_new(instance) else { return nil }
         libvlc_media_player_set_nsobject(player, Unmanaged.passUnretained(drawable).toOpaque())
         // Mouse and keyboard are handled by the app, not by VLC's video view.
         libvlc_video_set_mouse_input(player, 0)
         libvlc_video_set_key_input(player, 0)
+        return player
+    }
+
+    /// Stops and frees a player that is no longer wanted. Stopping waits for VLC's threads, and
+    /// one that is still setting up its picture waits for the main thread, so doing this on the
+    /// main thread can freeze the app.
+    private static func retire(_ old: OpaquePointer) {
+        libvlc_media_player_set_pause(old, 1)
+        DispatchQueue.global(qos: .userInitiated).async {
+            libvlc_media_player_stop(old)
+            libvlc_media_player_release(old)
+        }
     }
 
     // MARK: - Playback
@@ -54,6 +71,14 @@ final class VLCPlayer {
             : libvlc_media_new_location(instance, url.absoluteString)
         guard let media = media else { return false }
         if !autodetectSubtitles { libvlc_media_add_option(media, ":no-sub-autodetect-file") }
+        if currentURL != nil {
+            guard let fresh = Self.makePlayer(instance, drawable) else {
+                libvlc_media_release(media)
+                return false
+            }
+            Self.retire(player)
+            player = fresh
+        }
         libvlc_media_player_set_media(player, media)
         libvlc_media_release(media)
         currentURL = url
@@ -61,7 +86,21 @@ final class VLCPlayer {
         appliedSettings = false
         subtitles = []
         waitingSubtitles = []
-        return libvlc_media_player_play(player) == 0
+        let started = libvlc_media_player_play(player) == 0
+        if started { applySound(to: player, tries: 150) }
+        return started
+    }
+
+    /// Sets the volume the moment there is sound to set, so a new video never starts too loud.
+    private func applySound(to target: OpaquePointer, tries: Int) {
+        guard tries > 0, target == player else { return }
+        if libvlc_audio_set_volume(player, volume) == 0 {
+            libvlc_audio_set_mute(player, isMuted ? 1 : 0)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                self?.applySound(to: target, tries: tries - 1)
+            }
+        }
     }
 
     var state: libvlc_state_t { libvlc_media_player_get_state(player) }

@@ -6,5 +6,5 @@ cd "$(dirname "$0")"
 mkdir -p build
 swiftc -swift-version 5 -O -o build/dictionary-tests \
     Sources/Dictionary/{Dictionary,Pinyin,EntryFormatter,ChineseDefinitions,DictionaryService}.swift Sources/App/Preferences.swift \
-    Sources/Subtitles/{Subtitles,SubtitleFiles}.swift Sources/Study/{LineNavigation,ResumeStore,KnownWords}.swift Sources/Anki/{AnkiConnect,AnkiNoteType,AnkiPackage}.swift Tests/main.swift
+    Sources/Subtitles/{Subtitles,SubtitleFiles}.swift Sources/Study/{LineNavigation,ResumeStore,KnownWords}.swift Sources/Anki/{AnkiConnect,AnkiNoteType,AnkiPackage}.swift Sources/Focus/{Timebox,SoundSynth,BackgroundSound}.swift Tests/main.swift
 ./build/dictionary-tests
