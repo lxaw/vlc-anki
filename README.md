@@ -1,0 +1,215 @@
+# vlc-anki — Mandarin Player
+
+A macOS video player for learning Mandarin, built on VLC's playback engine. Watch a show, look up
+words beside it, get its subtitles as a clickable list, and turn any line into an Anki card with
+the screenshot, the audio, pinyin, word meanings and an English translation.
+
+![The player with the subtitle list](docs/images/lines.jpg)
+
+## What it does
+
+- **Plays what VLC plays**, with speed control, audio and subtitle tracks, and VLC-like keys.
+- **Offline dictionary** beside the video: Chinese–English and Chinese–Chinese.
+- **Subtitles from anywhere**: files, tracks inside the video, text **burned into the picture**
+  (OCR), or the **audio** itself (speech recognition). Both run on your Mac, in the background.
+- **Clickable lines**: jump back to any moment, look up its words, or list every word in the show.
+- **Anki cards** sent straight into Anki.
+
+## Requirements
+
+- An Apple Silicon Mac with **macOS 15** or later
+- Xcode command line tools: `xcode-select --install`
+- [Homebrew](https://brew.sh) packages: `brew install cmake ffmpeg xz`
+- For cards: [Anki](https://apps.ankiweb.net) with the AnkiConnect add-on ([below](#connect-to-anki))
+
+## Install
+
+```sh
+git clone https://github.com/lxaw/vlc-anki.git
+cd vlc-anki
+./build.sh --install
+```
+
+Then open **Mandarin Player** from your Applications folder. The first build downloads VLC's
+libraries and the dictionaries into `vendor/` and compiles whisper.cpp there. It does not change
+any VLC you already have. The app needs `ffmpeg` to stay installed.
+
+## Using it
+
+Open a video with **⌘O**, or drag it onto the window.
+
+### Look up words
+
+Type Chinese characters (simplified or traditional), pinyin (`nihao`, `ni3 hao3`, `nǐ hǎo`) or
+English. Paste a sentence to see it split into words. Set **Definitions in** to 中文 for
+Chinese–Chinese definitions, and click any word inside a definition to follow it.
+
+| English definitions | Chinese definitions |
+|---|---|
+| ![English dictionary](docs/images/dictionary.jpg) | ![Chinese dictionary](docs/images/chinese.jpg) |
+
+### Get the subtitles
+
+Subtitle files and text tracks inside the video are picked up automatically. Otherwise, in the
+**Words** tab:
+
+- **Extract Burned-in Subtitles…** Drag a box around the subtitles, leaving logos outside. The
+  yellow text shows what is read from the box. Press Return.
+
+  ![Drawing a box around burned-in subtitles](docs/images/box.jpg)
+
+- **Generate Subtitles from Audio** transcribes the speech with
+  [whisper.cpp](https://github.com/ggml-org/whisper.cpp). The first time, it downloads a model of
+  about 575 MB. Your video and audio never leave your Mac.
+
+**In the background:** set *When a video opens without Chinese subtitles, get them in the
+background* to **From the picture** (reuses your last box) or **From the audio**. Work starts as
+soon as a video opens, without touching playback, and further videos wait their turn. The audio
+option needs the model to have been downloaded once.
+
+Results are saved beside the video as `<name>.zh.ocr.srt` or `<name>.zh.generated.srt`; existing
+files are never replaced. On an M2 Max, reading a 24-minute episode from the picture took about 3
+minutes, and transcribing the audio is faster.
+
+### Lines and words
+
+The **Lines** tab lists each line with its time and follows playback.
+
+| Action | How |
+|---|---|
+| Go back to that part and play it | Click the line |
+| Look up the words in it | Book button |
+| Make an Anki card | ＋, or press `C` while watching |
+
+The **Words** tab lists every word in the subtitles, sorted by most used, order of appearance or
+rarest.
+
+![Every word in the subtitles](docs/images/words.jpg)
+
+## Connect to Anki
+
+1. Install and open [Anki](https://apps.ankiweb.net).
+2. In Anki, choose **Tools → Add-ons → Get Add-ons…**, enter the code **`2055492159`**
+   ([AnkiConnect](https://ankiweb.net/shared/info/2055492159)), and restart Anki.
+3. Keep Anki open. By default AnkiConnect listens only on your own computer (`127.0.0.1:8765`).
+4. In the player, make cards with `C` or ＋, then click **Send to Anki…** in the Lines tab.
+5. Choose a deck, or type a new name, and click **Send**.
+
+<img src="docs/images/send.jpg" alt="Choosing a deck" width="420">
+
+If sending stalls while Anki is in the background, see the macOS notes on the
+[add-on page](https://ankiweb.net/shared/info/2055492159).
+
+### The cards
+
+Each line becomes one note with two cards: **reading** (screenshot and sentence on the front) and
+**listening** (audio only on the front).
+
+| Reading card, front | Listening card, back |
+|---|---|
+| ![Front of a reading card](docs/images/card-reading-front.jpg) | ![Back of a listening card](docs/images/card-listening-back.jpg) |
+
+<sub>The English sentence in this picture is a sample. In the app it comes from Apple's translator.</sub>
+
+Characters are coloured by tone. Sending a line again does not duplicate it.
+
+### Translation
+
+Sentences are translated on your Mac by Apple's translator, which needs the languages downloaded
+once. Accept the download when macOS asks, or add **Chinese (Simplified)** and **English** under
+**System Settings → General → Language & Region → Translation Languages**. Cards still waiting
+for a translation get one when you send them. For notes already in Anki, use
+**Cards → Add Missing Translations in Anki**, which fills only empty English fields.
+
+### Your own note type
+
+If you have no suitable note type, the app creates one called **Mandarin Player**. A note type
+called **MediaCard** is used instead if it has all the fields below. To use another one:
+
+```sh
+defaults write local.mandarin-player ankiNoteType "My Note Type"
+```
+
+It needs these fields (existing note types are never changed):
+
+| Field | Content |
+|---|---|
+| `Hanzi` | The sentence |
+| `Hanzi Colored` | The sentence as HTML, with `mcg-tone1`–`mcg-tone4` classes |
+| `Pinyin` | Pinyin with tone marks |
+| `English` | Translation |
+| `Audio` | The show's audio, as `[sound:…]` |
+| `Image` | Screenshot |
+| `Extra Info` | Table of words, pinyin and meanings |
+
+Without AnkiConnect, **Cards → Export Cards to a File…** writes an `.apkg` with its own
+listening-only note type. For burned-in subtitles, first tick **Hide burned-in subtitles on card
+pictures**, so that its front does not show the answer.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| Space (while typing, use ⌘P) | Play / pause |
+| ← → (with Shift: 1 s) | Back / forward 5 s |
+| ↑ ↓ | Volume |
+| `[` `]` `=` | Slower / faster / normal speed |
+| `G` `H` | Subtitles earlier / later |
+| `M` | Mute |
+| `F` or double-click | Full screen |
+| ⌘F or `/` | Search the dictionary |
+| Esc (in an empty search box), or click the video | Return to the player keys |
+| ⌘D | Show / hide the sidebar |
+| ⌘L / ⌘J | Words / Lines tab |
+| ⌘E | Definitions in English / Chinese |
+| `C` | Make an Anki card from the current line |
+| ⌘⇧E | Send cards to Anki |
+
+## How the code is organised
+
+| Folder | Contents | Start here to change |
+|---|---|---|
+| `Sources/App` | Window, menus, preferences | Shortcuts and layout |
+| `Sources/Player` | libVLC wrapper, video view, subtitle box | Playback |
+| `Sources/Dictionary` | Search, pinyin, word splitting, definitions | Dictionaries |
+| `Sources/Subtitles` | Parsing, OCR, speech recognition, word and line lists | `BurnedSubtitleExtractor.swift`, `Transcriber.swift` |
+| `Sources/Anki` | Note type, AnkiConnect, `.apkg`, saved cards, translation | `AnkiNoteType.swift` for card design |
+| `tools`, `fetch-deps.sh`, `build.sh` | Downloads, data conversion, app packaging | Versions of VLC and models |
+
+It is plain Swift compiled by `build.sh`, with no Xcode project and no Swift package dependencies.
+
+```sh
+./test.sh      # dictionary, subtitle and card-text tests
+```
+
+## Limits
+
+- No playlist; one video plays at a time.
+- OCR can misread white text on bright backgrounds. Speech recognition often gets names wrong.
+- Pronunciation follows the word a character is in. For words with several readings, one usual
+  reading is assumed.
+- Machine translation of a single subtitle line can miss context.
+- The Chinese–Chinese dictionaries come from Taiwan, so some usage and pronunciations differ from
+  mainland China.
+
+## Credits and licences
+
+The source code in this repository is under the [MIT License](LICENSE). The build downloads these
+separate works, which keep their own terms:
+
+| Component | Licence |
+|---|---|
+| [VLC / libVLC](https://www.videolan.org/) | LGPL / GPL |
+| [CC-CEDICT](https://cc-cedict.org/), published by MDBG | CC BY-SA 4.0 |
+| 两岸词典 (中华语文大辞典), © 中华文化总会, via [moedict](https://github.com/g0v/moedict-data-csld) | CC BY-NC-ND 4.0, granted to the moedict project |
+| 重编国语辞典修订本, © Taiwan Ministry of Education, via [moedict](https://github.com/g0v/moedict-data) | CC BY-ND 3.0 TW |
+| [jieba](https://github.com/fxsjy/jieba) word frequencies | MIT |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp), the Whisper model and Silero VAD | MIT |
+
+A **built app** contains VLC's GPL parts and dictionary data that forbids modified or commercial
+redistribution, so build it for your own use and check these terms before sharing a build.
+
+Screenshots show *Detective Conan* (名探偵コナン / 名侦探柯南), © Gosho Aoyama / Shogakukan, YTV,
+TMS. They only illustrate the software, are not covered by this repository's licence, and imply
+no affiliation. No video is included. The dictionary text visible in screenshots belongs to the
+works above. This project is not affiliated with VideoLAN or Anki.

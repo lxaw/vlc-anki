@@ -1,0 +1,8 @@
+build/
+vendor/
+.DS_Store
+__pycache__/
+*.srt
+*.apkg
+*.mkv
+*.mp4
