@@ -36,7 +36,7 @@ final class ChineseDictionary {
     private static let primaryReading = [
         "的": "de5", "了": "le5", "着": "zhe5", "得": "de5", "么": "me5", "个": "ge4", "那": "na4", "没": "mei2",
         "南": "nan2", "吗": "ma5", "啊": "a5", "吧": "ba5", "呀": "ya5", "啦": "la5", "重": "zhong4",
-        "空": "kong1", "相": "xiang1",
+        "空": "kong1", "相": "xiang1", "嘛": "ma5",
     ]
 
     init(cedict: URL, frequencies: URL) throws {

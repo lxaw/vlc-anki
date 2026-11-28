@@ -185,7 +185,7 @@ check(AnkiConnect.suggestedDeck(existing: ["Default", "Languages::🇨🇳 Chine
 check(AnkiConnect.suggestedDeck(existing: ["Default"], name: "ep1") == "Mandarin Player::ep1", "deck for a new user")
 
 for (character, reading) in ["那": "na4", "没": "mei2", "南": "nan2", "吗": "ma5", "啊": "a5", "吧": "ba5",
-                             "呀": "ya5", "啦": "la5", "重": "zhong4", "空": "kong1", "相": "xiang1", "得": "de5"] {
+                             "呀": "ya5", "啦": "la5", "重": "zhong4", "空": "kong1", "相": "xiang1", "得": "de5", "嘛": "ma5"] {
     let first = dictionary.lookUp(character).first?.pinyin
     check(first == reading, "usual reading of \(character): \(first ?? "none")")
 }
