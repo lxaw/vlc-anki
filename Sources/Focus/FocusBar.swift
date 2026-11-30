@@ -4,6 +4,8 @@ import Cocoa
 /// long to rest and how many times. On one line when it fits, otherwise on two.
 final class FocusBar: NSView {
     private static let shownKey = "focusBarShown"
+    /// The space between the two groups of controls when they share a line.
+    private static let rowGap: CGFloat = 18
 
     /// Whether the user wants the strip; it is there to begin with.
     static var chosen: Bool {
@@ -106,7 +108,7 @@ final class FocusBar: NSView {
         timerRow.setViews([setup, status, startButton, pauseButton], in: .leading)
         timerRow.spacing = 10
         content.setViews([soundRow, timerRow], in: .leading)
-        content.spacing = 18
+        content.spacing = Self.rowGap
         // The strip must not hold the window wide: it changes to two lines instead.
         content.setClippingResistancePriority(.defaultLow, for: .horizontal)
 
@@ -136,11 +138,13 @@ final class FocusBar: NSView {
 
     override func layout() {
         let rows = [soundRow, timerRow].map { $0.fittingSize.width }
-        let wrap = bounds.width < rows.reduce(0, +) + content.spacing + 44
+        // Not content.spacing, which changes with the answer: near the limit the strip would then
+        // switch between one line and two until AppKit gave up and ended the app.
+        let wrap = bounds.width < rows.reduce(0, +) + Self.rowGap + 44
         if wrap != isWrapped {
             content.orientation = wrap ? .vertical : .horizontal
             content.alignment = wrap ? .leading : .centerY
-            content.spacing = wrap ? 6 : 18
+            content.spacing = wrap ? 6 : Self.rowGap
         }
         super.layout()
     }
